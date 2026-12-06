@@ -70,6 +70,26 @@ def prepare_settings(legacy_config: str = None) -> str:
     return settings_store.prepare(legacy_config)
 
 
+def _import_old_event_log(state, config_path: str) -> None:
+    """Copy the old JSON Lines event log into the database, once.
+
+    Looks where the settings said the log was, then beside the database.
+    The file is left as it is. Never stops start-up.
+    """
+    try:
+        if state.get_app_state("events_imported_from_file"):
+            return
+        candidates = [state.log_path,
+                      os.path.join(os.path.dirname(os.path.abspath(config_path)), "inspectarr.log.json")]
+        found = next((p for p in candidates if p and os.path.isfile(p)), None)
+        copied = state.import_log_file(found)
+        if found:
+            print(f"Event log: copied {copied} event(s) from {found} into the database "
+                  f"(the file was not changed and is no longer written).")
+    except Exception as exc:
+        print(f"WARNING: could not copy the old event log ({exc})")
+
+
 def create_app(config_path: str) -> Flask:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     app = Flask(
@@ -115,6 +135,9 @@ def create_app(config_path: str) -> Flask:
     if app.config["STATE"]:
         from core.indexer_jobs import recover as recover_rescore
         recover_rescore(app.config["STATE"])
+    # The event log used to be data/inspectarr.log.json; copy it in once.
+    if app.config["STATE"]:
+        _import_old_event_log(app.config["STATE"], config_path)
     # Old notification settings (urls + notify_on) become places to send to.
     from core.notify_targets import migrate_config as migrate_notify_targets
     migrate_notify_targets(config_path)

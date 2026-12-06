@@ -1485,6 +1485,21 @@ class StateManager:
                 CREATE INDEX IF NOT EXISTS idx_llm_log_indexer
                 ON llm_scoring_log (indexer_id, scored_at DESC)
             """)
+            # events -- the event log (System -> Events), one row per event.
+            # `data` is the whole event as written (JSON), so every field a
+            # caller logs survives; timestamp, level and event are copied out
+            # for filtering and pruning.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS events (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp  TEXT NOT NULL,
+                    level      TEXT NOT NULL DEFAULT 'INFO',
+                    event      TEXT NOT NULL DEFAULT '',
+                    data       TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_events_time ON events (timestamp)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_events_level ON events (level, id)")
             conn.commit()
         # Migrate indexer_stats to add total_grabs if not present
         try:
@@ -2334,41 +2349,137 @@ class StateManager:
                 "DELETE FROM retry_queue WHERE last_attempt < ? AND resolved = 1",
                 (cutoff,)
             )
+            conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
             conn.commit()
-        self._prune_log_file(cutoff)
 
-    def _prune_log_file(self, cutoff_iso: str):
-        # BUG-18: hold the lock so a concurrent write_log() append can't be
-        # lost between read and rewrite, and replace atomically so a crash
-        # mid-write can't truncate the log.
-        with self._lock:
-            if not os.path.exists(self.log_path):
-                return
-            kept: list[str] = []
-            with open(self.log_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                        if entry.get("timestamp", "") >= cutoff_iso:
-                            kept.append(line)
-                    except (json.JSONDecodeError, KeyError):
-                        kept.append(line)   # preserve malformed lines
-            tmp_path = self.log_path + ".tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                if kept:
-                    f.write("\n".join(kept) + "\n")
-            os.replace(tmp_path, self.log_path)
+    # --- the event log (System -> Events) --------------------------------
 
     def write_log(self, entry: dict):
-        """Append a single event to the JSON Lines log file."""
+        """Record one event in the event log."""
         if "timestamp" not in entry:
             entry["timestamp"] = _now_iso()
-        with self._lock:
-            with open(self.log_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
+        with self._lock, self._conn() as conn:
+            conn.execute(
+                "INSERT INTO events (timestamp, level, event, data) VALUES (?, ?, ?, ?)",
+                (str(entry["timestamp"]), str(entry.get("level") or "INFO"),
+                 str(entry.get("event") or ""), json.dumps(entry, default=str)))
+            conn.commit()
+
+    @staticmethod
+    def _level_clause(level: str | None):
+        if level and level.upper() != "ALL":
+            return " WHERE level = ?", (level.upper(),)
+        return "", ()
+
+    def read_events(self, page: int = 1, level: str | None = None,
+                    page_size: int = 100) -> tuple[list[dict], int]:
+        """One page of events, newest first, and how many match in all."""
+        where, args = self._level_clause(level)
+        page = max(1, int(page))
+        with self._lock, self._conn() as conn:
+            total = conn.execute(f"SELECT COUNT(*) FROM events{where}", args).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT data FROM events{where} ORDER BY id DESC LIMIT ? OFFSET ?",
+                args + (int(page_size), (page - 1) * int(page_size))).fetchall()
+        return [json.loads(r["data"]) for r in rows], int(total)
+
+    def events_after(self, after_id: int, level: str | None = None,
+                     limit: int = 200) -> list[tuple[int, dict]]:
+        """(id, event) for events newer than `after_id`, oldest first (live view)."""
+        where, args = self._level_clause(level)
+        where = (where + " AND id > ?") if where else " WHERE id > ?"
+        with self._lock, self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT id, data FROM events{where} ORDER BY id LIMIT ?",
+                args + (int(after_id), int(limit))).fetchall()
+        return [(int(r["id"]), json.loads(r["data"])) for r in rows]
+
+    def last_event_id(self) -> int:
+        with self._lock, self._conn() as conn:
+            return int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
+
+    def events_since(self, since_iso: str, level: str | None = None,
+                     limit: int | None = None) -> list[dict]:
+        """Events at or after `since_iso`, oldest first."""
+        where, args = self._level_clause(level)
+        where = (where + " AND timestamp >= ?") if where else " WHERE timestamp >= ?"
+        sql = f"SELECT data FROM events{where} ORDER BY id"
+        params = args + (since_iso,)
+        if limit:
+            sql = f"SELECT data FROM (SELECT id, data FROM events{where} ORDER BY id DESC LIMIT ?) ORDER BY id"
+            params = params + (int(limit),)
+        with self._lock, self._conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [json.loads(r["data"]) for r in rows]
+
+    def iter_all_events(self, batch: int = 2000):
+        """Every event, oldest first, in batches (for the download)."""
+        last = 0
+        while True:
+            with self._lock, self._conn() as conn:
+                rows = conn.execute("SELECT id, data FROM events WHERE id > ? ORDER BY id LIMIT ?",
+                                    (last, batch)).fetchall()
+            if not rows:
+                return
+            for r in rows:
+                yield r["data"]
+            last = int(rows[-1]["id"])
+
+    def count_events(self) -> int:
+        with self._lock, self._conn() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+
+    def clear_events(self) -> None:
+        with self._lock, self._conn() as conn:
+            conn.execute("DELETE FROM events")
+            conn.commit()
+
+    def import_log_file(self, path: str | None = None) -> int:
+        """Copy an old JSON Lines event log into the events table, once.
+
+        Only events inside the retention window are copied; the file is left
+        exactly as it is. Recorded in app_state, so it never runs twice.
+        Returns the number of events copied.
+        """
+        path = path or self.log_path
+        if self.get_app_state("events_imported_from_file"):
+            return 0
+        if not path or not os.path.isfile(path):
+            self.set_app_state("events_imported_from_file", "no file")
+            return 0
+        cutoff = (_now_dt() - timedelta(days=self.retention_days)).isoformat()
+        rows = []
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                ts = str(entry.get("timestamp") or "")
+                if ts and ts < cutoff:
+                    continue
+                entry.setdefault("timestamp", _now_iso())
+                rows.append((str(entry["timestamp"]), str(entry.get("level") or "INFO"),
+                             str(entry.get("event") or ""), json.dumps(entry, default=str)))
+        with self._lock, self._conn() as conn:
+            # Older events go in first so ids keep the file's order, before
+            # anything written since start-up.
+            existing = conn.execute("SELECT id, timestamp, level, event, data FROM events ORDER BY id").fetchall()
+            if existing:
+                conn.execute("DELETE FROM events")
+            conn.executemany(
+                "INSERT INTO events (timestamp, level, event, data) VALUES (?, ?, ?, ?)", rows)
+            conn.executemany(
+                "INSERT INTO events (timestamp, level, event, data) VALUES (?, ?, ?, ?)",
+                [(r["timestamp"], r["level"], r["event"], r["data"]) for r in existing])
+            conn.commit()
+        self.set_app_state("events_imported_from_file", f"{len(rows)} from {os.path.basename(path)}")
+        return len(rows)
 
 
 # ---------------------------------------------------------------------------
