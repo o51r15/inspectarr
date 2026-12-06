@@ -5,8 +5,9 @@ Thanks for your interest in contributing! Inspectarr is a homelab project and co
 ## Getting Started
 
 1. Fork the repo and clone it locally
-2. Copy `config.example.yaml` to `config.yaml` and fill in your connection details
-3. Run from source: `pip install -r requirements.txt && python3 web.py`
+2. Run from source: `pip install -r requirements.txt && python3 web.py`, then add your
+   connection details under **Settings → Connections** (they are kept in `data/inspectarr.db`)
+3. Run the tests: `pytest` (each test gets its own temporary database)
 4. Or use the dev container: open in VS Code with the Dev Containers extension
 
 ## Submitting Changes

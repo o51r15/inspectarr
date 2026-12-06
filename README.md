@@ -111,13 +111,14 @@ services:
       - "8585:8585"
     volumes:
       - ./data:/app/data
-      - ./config.yaml:/app/config.yaml
 ```
 
 ```bash
-cp config.example.yaml config.yaml   # add your URLs and API keys
 docker compose up -d
 ```
+
+There is no config file to prepare: every setting is made in the web interface and kept in the
+`data` folder.
 
 > **Tip:** set `user` to your own user and group IDs (`id -u` and `id -g`) so Inspectarr can
 > write to the mounted folder. It defaults to `1000:1000`.
@@ -129,7 +130,6 @@ docker run -d --name inspectarr \
   --user "$(id -u):$(id -g)" \
   -p 8585:8585 \
   -v ./data:/app/data \
-  -v ./config.yaml:/app/config.yaml \
   ghcr.io/o51r15/inspectarr:latest
 ```
 
@@ -138,20 +138,29 @@ docker run -d --name inspectarr \
 ```bash
 git clone https://github.com/o51r15/inspectarr.git && cd inspectarr
 pip install -r requirements.txt
-cp config.example.yaml config.yaml
 python3 web.py
 ```
+
+### Upgrading from 2.x
+
+Versions before 3.0 kept settings in `config.yaml`. Leave the old mount in place for the first
+start of 3.0: Inspectarr copies the file into its database once and from then on uses only the
+database. The file itself is never changed. After that first start you can remove the
+`config.yaml` line from your compose file. Scripts that signed in with a username and password
+need an API key instead (see [Signing in](#signing-in)).
 
 ### First steps
 
 1. Open `http://your-server:8585`.
-2. In **Settings → Connections**, connect your download client and at least one of Sonarr,
+2. In **Settings → System → Login**, choose a password and turn sign-in on. It is off on a fresh
+   install so you can get in the first time.
+3. In **Settings → Connections**, connect your download client and at least one of Sonarr,
    Radarr or Lidarr. Press **Test** on each.
-3. In **Settings → Protection**, choose **Watch only** and add a rule for each download category
+4. In **Settings → Protection**, choose **Watch only** and add a rule for each download category
    you want checked.
-4. Press **Resume** on the Overview page to start checking. Inspectarr starts paused on a fresh
+5. Press **Resume** on the Overview page to start checking. Inspectarr starts paused on a fresh
    install so nothing happens before you are ready.
-5. Once the catches on the **Activity** page look right, switch to **Hold for my review** or
+6. Once the catches on the **Activity** page look right, switch to **Hold for my review** or
    **Remove automatically**.
 
 ---
@@ -168,9 +177,38 @@ The web interface has five sections, all reachable from the sidebar.
 | **Settings** | Connections, Protection, Scanning, Notifications, Indexer health, AI, System |
 | **System** | Status, Events (the log), Notifications (what was sent), Tasks (schedule and recent scans), Updates |
 
-Changes in Settings are saved to `config.yaml` and apply from the next check, with no restart
-needed (except the web port). You can also edit the file itself under
-**Settings → System → Edit the config file**.
+Changes in Settings apply from the next check, with no restart needed (except the web port).
+Every save is kept as a version: **Settings → System → Earlier versions** shows what changed and
+when, and **Restore** brings an old version back. **All settings as text** on the same page lets
+you edit, download or upload everything at once.
+
+### Signing in
+
+With sign-in on, Inspectarr shows its own sign-in page.
+
+<p align="center">
+  <img src="assets/screenshots/sign-in.jpg" alt="The Inspectarr sign-in page: username, password, Keep me signed in for 30 days, and a Sign in button" width="420">
+</p>
+
+Tick **Keep me signed in** to stay signed in for 30 days on that browser; otherwise a session
+lasts 12 hours. **Sign out** is at the bottom
+of the sidebar. Changing the username or password signs every browser out.
+
+Forgot the password? Set a new one from the server:
+
+```bash
+docker exec -it inspectarr python inspectarr.py --reset-password
+```
+
+Scripts and other tools use an **API key** instead of the password. Create one under
+**Settings → System → API key** (it is shown once) and send it with each request:
+
+```bash
+curl -H "X-Api-Key: ia_..." http://your-server:8585/api/status
+```
+
+The key opens `/api/*` only. `/api/health` is always open for health checks, and webhooks from
+Sonarr, Radarr and Lidarr use their own secret.
 
 ### Notifications
 
@@ -252,7 +290,8 @@ python3 inspectarr.py --test             # test every configured connection, the
 python3 inspectarr.py --dry-run          # scan and record, but take no action
 python3 inspectarr.py --retry-now        # retry failed removals now, then scan
 python3 inspectarr.py --daemon           # keep scanning until stopped
-python3 inspectarr.py --config /path     # use a different config file
+python3 inspectarr.py --reset-password   # set a new web interface password
+python3 inspectarr.py --config /path     # import an old config.yaml on first start
 ```
 
 ---
@@ -269,9 +308,18 @@ python3 inspectarr.py --config /path     # use a different config file
 
 ## Configuration
 
-Everything lives in `config.yaml`. Copy `config.example.yaml` to start; most options can then be
-changed in **Settings**. The [Configuration](https://github.com/o51r15/inspectarr/wiki/Configuration)
-wiki page lists every option.
+Every option is set in **Settings**; a few without a form field can be changed under
+**Settings → System → All settings as text**. The
+[Configuration](https://github.com/o51r15/inspectarr/wiki/Configuration) wiki page lists every
+option.
+
+A few things are set by environment variables instead:
+
+| Variable | What it does |
+|---|---|
+| `INSPECTARR_DATA_DIR` | Where the data folder is (default `/app/data` in Docker, `./data` from source) |
+| `INSPECTARR_SECURE_COOKIES` | Set to `1` when Inspectarr is only reached over HTTPS, so the sign-in cookie is never sent unencrypted |
+| `INSPECTARR_CONFIG` | An old `config.yaml` to import on first start, when upgrading from 2.x |
 
 ## Your data
 
@@ -279,9 +327,11 @@ Mount `data/` as a volume. It holds everything Inspectarr remembers:
 
 | File | Contents |
 |---|---|
-| `inspectarr.db` | The database: catches, held releases, retries, scan history, indexer scores |
-| `inspectarr.log.json` | The event log, one JSON event per line |
-| `backups/` | Backups made under **Settings → System**, each a zip of your config and database |
+| `inspectarr.db` | The database: settings and every earlier version of them, the event log, catches, held releases, retries, scan history, indexer scores |
+| `backups/` | Backups made under **Settings → System**, each a zip of the database and a readable `settings.yaml` |
+
+To back up by hand, stop the container and copy `inspectarr.db`, or use **Back up now** under
+**Settings → System** while it runs.
 
 ## Docker images
 
