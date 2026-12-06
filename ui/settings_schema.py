@@ -100,16 +100,16 @@ FIELDS: list[Field] = [
     F("torrent_client", ("torrent_client",), "str"),
     F("qbit_url", ("qbittorrent", "url"), "str"),
     F("qbit_username", ("qbittorrent", "username"), "str"),
-    F("qbit_password", ("qbittorrent", "password"), "secret"),
+    F("qbit_password", ("qbittorrent", "password"), "secret", label="qBittorrent password"),
     F("transmission_url", ("transmission", "url"), "str"),
     F("transmission_username", ("transmission", "username"), "str"),
-    F("transmission_password", ("transmission", "password"), "secret"),
+    F("transmission_password", ("transmission", "password"), "secret", label="Transmission password"),
     F("deluge_url", ("deluge", "url"), "str"),
-    F("deluge_password", ("deluge", "password"), "secret"),
+    F("deluge_password", ("deluge", "password"), "secret", label="Deluge password"),
     *[row for app in ("sonarr", "radarr", "lidarr") for row in (
         F(f"{app}_enabled", ("arrs", app, "enabled"), "bool"),
         F(f"{app}_url", ("arrs", app, "url"), "str"),
-        F(f"{app}_api_key", ("arrs", app, "api_key"), "secret"),
+        F(f"{app}_api_key", ("arrs", app, "api_key"), "secret", label=f"{app.title()} API key"),
     )],
     # --- Protection ---------------------------------------------------------
     F("on_arr_failure", ("on_arr_failure",), "str"),
@@ -128,7 +128,7 @@ FIELDS: list[Field] = [
     F("polling_interval_seconds", ("scanning", "polling", "interval_seconds"), "int",
       label="Polling interval (seconds)", lo=1),
     F("webhooks_enabled", ("scanning", "webhooks", "enabled"), "bool"),
-    F("webhooks_secret", ("scanning", "webhooks", "secret"), "secret"),
+    F("webhooks_secret", ("scanning", "webhooks", "secret"), "secret", label="Webhook secret"),
     F("webhooks_scan_delay", ("scanning", "webhooks", "scan_delay_seconds"), "int",
       label="Webhook scan delay (seconds)", lo=0),
     F("retry_enabled", ("retry", "enabled"), "bool"),
@@ -145,7 +145,7 @@ FIELDS: list[Field] = [
     # --- Indexers (Prowlarr) ------------------------------------------------
     F("prowlarr_enabled", ("prowlarr", "enabled"), "bool"),
     F("prowlarr_url", ("prowlarr", "url"), "str"),
-    F("prowlarr_api_key", ("prowlarr", "api_key"), "secret"),
+    F("prowlarr_api_key", ("prowlarr", "api_key"), "secret", label="Prowlarr API key"),
     F("prowlarr_base_priority", ("prowlarr", "base_priority"), "int", label="Base priority"),
     F("prowlarr_reorder_interval", ("prowlarr", "reorder_interval_hours"), "int",
       label="Reorder interval (hours)", lo=1),
@@ -310,7 +310,61 @@ def form_to_updates(form, current: dict = None) -> dict:
         rules = rules_from_form(form)
         if not (rules == [] and current is not None and _absent(current, ("rules",))):
             updates["rules"] = rules
+    check_secret_changes(updates, current)
     return updates
+
+
+def check_secret_changes(updates: dict, current: dict = None) -> None:
+    """Refuse a save whose new secrets look like a browser filled them in.
+
+    A browser's password manager can replace the mask in every password box on
+    the page with the one password it has saved for this address; saving then
+    writes that password over every API key, and every service starts refusing
+    Inspectarr. Two signs give it away, and neither happens when you type keys
+    yourself:
+
+    * the same new value in two or more different secret boxes, and
+    * a new value that is Inspectarr's own login password.
+
+    Clearing a secret (an empty value) is always allowed.
+    """
+    changed = []
+    for f in FIELDS:
+        if f.kind != "secret":
+            continue
+        value = _get(updates, f.path)
+        if isinstance(value, str) and value:
+            changed.append((f, value))
+    if not changed:
+        return
+
+    by_value: dict = {}
+    for f, value in changed:
+        by_value.setdefault(value, []).append(f.title)
+    repeated = next((titles for titles in by_value.values() if len(titles) > 1), None)
+    if repeated:
+        raise FieldError(
+            f"Nothing was saved: {_join(repeated)} were all given the same new value. "
+            "That usually means your browser's password manager filled those boxes in. "
+            "Reload the page and enter each key again.")
+
+    stored_login = _get(current or {}, ("web", "auth", "password"))
+    if isinstance(stored_login, str) and stored_login.startswith(("pbkdf2:", "scrypt:")):
+        from werkzeug.security import check_password_hash
+        for f, value in changed:
+            try:
+                is_login = check_password_hash(stored_login, value)
+            except Exception:
+                is_login = False
+            if is_login:
+                raise FieldError(
+                    f"Nothing was saved: the {f.title} box holds your Inspectarr login password, "
+                    "which usually means your browser's password manager filled it in. "
+                    "Reload the page and enter the right value.")
+
+
+def _join(titles: list) -> str:
+    return titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
 
 
 def _absent(tree: dict, path: tuple) -> bool:

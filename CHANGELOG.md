@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed - A browser could overwrite every saved key
+
+- **A password manager could fill its saved password into every password box
+  on the Settings page**, and the next save wrote it over the qBittorrent
+  password and every API key. Every service then refused Inspectarr, so it
+  quietly stopped checking anything. The secret boxes now load locked, which
+  password managers skip, and unlock when you click or tab into them.
+- **Saving now refuses changes that look filled in rather than typed:** the
+  same new value in two or more secret boxes, or Inspectarr's own login
+  password in a key box. Nothing is saved, and the message says why.
+
 ## [v2.2.0] - 2026-11-26
 
 The Indexers page now keeps its order in step with the scores it shows, runs

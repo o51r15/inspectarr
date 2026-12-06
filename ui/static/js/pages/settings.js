@@ -194,6 +194,16 @@
   resumeValidationIfRunning();
   describeBands();
   loadValidations();
+
+  // Secret boxes (passwords, API keys) load read-only, so a browser's password
+  // manager can't fill its saved password into them when the page opens: on
+  // 2026-11-28 that wrote one password over every key and every service
+  // started refusing Inspectarr. They unlock as soon as you click or tab in.
+  document.querySelectorAll('input[data-secret]').forEach((input) => {
+    const unlock = () => input.removeAttribute('readonly');
+    input.addEventListener('focus', unlock);
+    input.addEventListener('pointerdown', unlock);
+  });
   (function () {
     const u = document.getElementById('ollama_url');
     if (u) {
