@@ -7,6 +7,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+Planned as **3.0.0**: settings and the event log move into the database, and sign-in becomes a
+page. Two changes need action when upgrading.
+
+### Upgrading from 2.x
+
+1. **Back up** your `data/` folder and `config.yaml`.
+2. **Keep the `config.yaml` mount for the first start.** It is copied into `inspectarr.db` once
+   (the log says `Settings imported from ...`) and never read again; the file is not changed.
+   The old `inspectarr.log.json` is copied into System → Events the same way.
+3. Check **Settings**, then **remove the `config.yaml` line** from your compose file or
+   `docker run` command. Only `./data:/app/data` is needed.
+4. **Scripts and dashboards** that sent a username and password (`curl -u`, `Authorization: Basic`)
+   now get `401`. Create a key under **Settings → System → API key** and send it as `X-Api-Key`.
+   Browsers need nothing: they get the new sign-in page with the same username and password.
+
+Nothing is deleted: the old files stay where they were until you remove them.
+
 ### Changed - Sign-in page instead of the browser pop-up (breaking for scripts)
 
 - **Signing in is now a page** (`/login`) instead of the browser's
