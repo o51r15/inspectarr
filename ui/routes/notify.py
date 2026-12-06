@@ -116,7 +116,7 @@ def notify_add():
         new_id = max([int(t.get("id") or 0) for t in app["targets"]] + [0]) + 1
         app["targets"].append({"id": new_id, "service": service, "fields": fields,
                                "events": events, "enabled": True})
-        config_store.save_document(_config_path(), doc)
+        config_store.save_document(_config_path(), doc, "Notifications")
     log.info(f"Notifications: added {nt.describe(service, fields)}")
     return jsonify({"ok": True, "id": new_id})
 
@@ -143,7 +143,7 @@ def notify_update(target_id):
             target["events"] = [k for k in nt.EVENT_KEYS if k in current]
         if "enabled" in body:
             target["enabled"] = bool(body["enabled"])
-        config_store.save_document(_config_path(), doc)
+        config_store.save_document(_config_path(), doc, "Notifications")
     return jsonify({"ok": True})
 
 
@@ -156,7 +156,7 @@ def notify_delete(target_id):
         if len(keep) == len(app["targets"]):
             return _err("That place to send to isn't known any more.", 404)
         app["targets"] = keep
-        config_store.save_document(_config_path(), doc)
+        config_store.save_document(_config_path(), doc, "Notifications")
     if _state():
         _state().clear_notify_status(target_id)
     return jsonify({"ok": True})

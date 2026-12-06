@@ -129,15 +129,14 @@ def test_legacy_poll_interval_is_not_written_and_survives(client, config_path, b
 # --- a key the file does not mention stays unmentioned, unless it changes ----
 
 def _write_text(path, data):
-    import yaml
-    from core.config import invalidate_config_cache
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(yaml.safe_dump(data, sort_keys=False))
-    invalidate_config_cache()
+    from tests.conftest import write_config
+    write_config(path, data)
 
 
-def test_trimmed_config_is_byte_identical_after_unchanged_save(client, config_path):
-    """A hand-trimmed file must not grow deluge:, transmission:, defaults..."""
+def test_trimmed_config_is_unchanged_after_unchanged_save(client, config_path):
+    """Trimmed settings must not grow deluge:, transmission:, defaults...
+    and a save that changes nothing must not add a saved version."""
+    from core import settings_store
     minimal = {
         "qbittorrent": {"url": "http://qbit.test:8080", "username": "u", "password": "p"},
         "on_arr_failure": "delete",
@@ -145,9 +144,10 @@ def test_trimmed_config_is_byte_identical_after_unchanged_save(client, config_pa
         "state": {"db_file": "./data/inspectarr.db"},
     }
     _write_text(config_path, minimal)
-    before = open(config_path, encoding="utf-8").read()
+    rev = settings_store.latest_id(config_path)
     assert _save(client, _form(client)).status_code == 302
-    assert open(config_path, encoding="utf-8").read() == before
+    assert read_config(config_path) == minimal
+    assert settings_store.latest_id(config_path) == rev
 
 
 def test_changing_an_unmentioned_setting_writes_it(client, config_path):

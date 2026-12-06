@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed - Settings live in the database
+
+- **Every setting is now kept in `inspectarr.db`** instead of `config.yaml`.
+  On first start Inspectarr imports your `config.yaml` (from `--config`,
+  `INSPECTARR_CONFIG`, or beside the app) and from then on reads only the
+  database. The file is not changed or deleted.
+- **Every save is kept as a version**, with when it was saved and what saved
+  it (the Settings page, the text editor, Notifications, an update). The
+  newest 200 are kept.
+- The database location comes from `INSPECTARR_DATA_DIR` (default `./data`,
+  `/app/data` in Docker) or `INSPECTARR_DB`, no longer from a setting.
+- Backups now take a consistent copy of the live database (SQLite's online
+  backup) and include a readable `settings.yaml`.
+- YAML comments are not kept: the text editor shows the settings themselves.
+
 ### Fixed - A browser could overwrite every saved key
 
 - **A password manager could fill its saved password into every password box

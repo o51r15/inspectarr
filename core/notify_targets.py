@@ -408,7 +408,7 @@ def migrate_config(config_path: str) -> str | None:
         if app is None or "targets" in app:
             return None
         count = convert_legacy_node(notif)
-        config_store.save_document(config_path, doc)
+        config_store.save_document(config_path, doc, "update: notification places")
         outcome = f"moved {count} notification address(es) into places to send"
         log.info(f"Notifications: {outcome}")
         return outcome

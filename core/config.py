@@ -519,7 +519,19 @@ _CONFIG_CACHE_LOCK = threading.Lock()
 
 
 def _config_signature(path: str):
-    """Cheap fingerprint of the file. None if it cannot be stat'd."""
+    """Cheap fingerprint of the settings. None if they cannot be checked.
+
+    For the settings database: the newest saved version's id, which every
+    save (from this process or another, such as the CLI) increases. For a
+    YAML file: its modification time, size and inode.
+    """
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        try:
+            from core import settings_store
+            return ("db", settings_store.latest_id(path))
+        except Exception:
+            return None
     try:
         st = os.stat(path)
         return (st.st_mtime_ns, st.st_size, st.st_ino)
@@ -583,6 +595,12 @@ def load_raw_config(path: str = "config.yaml") -> dict:
         # Parsed inside the lock on purpose. A cold cache with several
         # threads arriving at once would otherwise have all of them parse
         # the same file simultaneously -- the stampede this exists to avoid.
+        from core.paths import is_settings_db
+        if is_settings_db(abspath):
+            from core import settings_store
+            rev_id, raw = settings_store.read(abspath)
+            _CONFIG_CACHE[abspath] = (("db", rev_id), raw)
+            return copy.deepcopy(raw)
         with open(abspath, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f)
         if raw is None:
@@ -606,7 +624,13 @@ def load_config(path: str = "config.yaml") -> AppConfig:
     into everyone else's.
     """
     raw = load_raw_config(path)
-    return _parse_config(raw)
+    cfg = _parse_config(raw)
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        # The settings live in the database, so that IS the database: a stored
+        # state.db_file from an imported config.yaml must not point elsewhere.
+        cfg.state.db_file = os.path.abspath(path)
+    return cfg
 
 
 def _parse_config(raw: dict) -> AppConfig:

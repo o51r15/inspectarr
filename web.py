@@ -58,9 +58,16 @@ CSP = ("default-src 'self'; "
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="inspectarr web UI")
-    p.add_argument("--config", default="config.yaml",
-                   help="Path to config file (default: config.yaml)")
+    p.add_argument("--config", default=None,
+                   help="An old config.yaml to import into the database on first start "
+                        "(default: config.yaml beside the app, if present)")
     return p.parse_args()
+
+
+def prepare_settings(legacy_config: str = None) -> str:
+    """The settings location (the database), imported or created if needed."""
+    from core import settings_store
+    return settings_store.prepare(legacy_config)
 
 
 def create_app(config_path: str) -> Flask:
@@ -230,11 +237,10 @@ def create_app(config_path: str) -> Flask:
 def main():
     args = parse_args()
 
-    config_path = os.environ.get("INSPECTARR_CONFIG", args.config)
-
-    if not os.path.exists(config_path):
-        print(f"ERROR: Config file not found: {config_path}")
-        print("       Copy config.example.yaml to config.yaml and fill in your values.")
+    try:
+        config_path = prepare_settings(args.config)
+    except Exception as exc:
+        print(f"ERROR: could not open the settings database: {exc}")
         sys.exit(1)
 
     # Read port from config — fall back to 8585 if config is broken
@@ -262,7 +268,7 @@ def main():
     app = create_app(config_path)
 
     print(f"inspectarr web UI → http://0.0.0.0:{port}")
-    print(f"Config: {config_path}")
+    print(f"Settings and data: {config_path}")
 
     # Phase 2.5: scheduler_autostart decides the first boot only. Once someone
     # presses Pause or Resume, their last choice is stored and wins, so a

@@ -153,7 +153,7 @@ def migrate_config_prompt(state, config_path: str) -> str | None:
         elif old.strip():
             outcome = "removed system_prompt from config.yaml: it was the Default"
         del ollama["system_prompt"]
-        config_store.save_document(config_path, doc)
+        config_store.save_document(config_path, doc, "update: scoring instructions")
         log.info(f"Scoring prompts: {outcome}")
         return outcome
     except Exception as exc:

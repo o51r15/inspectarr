@@ -149,10 +149,9 @@ class CalibrationRunner:
 
     # --- config -----------------------------------------------------------------
     def _ollama(self) -> dict:
-        import yaml
         try:
-            with open(self.config_path, encoding="utf-8") as f:
-                raw = yaml.safe_load(f) or {}
+            from core.config import load_raw_config
+            raw = load_raw_config(self.config_path) or {}
         except Exception:
             raw = {}
         return ((raw.get("prowlarr") or {}).get("ollama") or {})
