@@ -91,6 +91,27 @@ def test_bad_uploads_change_nothing(client, config_path):
     assert read_config(config_path) == before
 
 
+def test_a_refused_upload_says_what_is_wrong(client, config_path):
+    bad = dict(read_config(config_path), qbittorrent={"url": "", "username": "", "password": ""})
+    bad["remediation"] = dict(bad["remediation"], operating_mode="monitr")
+    message = _upload(client, yaml.safe_dump(bad)).get_json()["message"]
+    assert "qbittorrent.url is required" in message
+    assert "operating_mode" in message and "monitr" in message
+    assert "Traceback" not in message and "validation failed" not in message
+
+
+def test_settings_problems_lists_every_problem_without_raising():
+    from core.config import settings_problems
+    assert settings_problems({"qbittorrent": {"url": "http://q", "username": "", "password": ""}}) == []
+    problems = settings_problems({"qbittorrent": {"url": "", "username": "", "password": ""},
+                                  "on_arr_failure": "explode"})
+    assert any("qbittorrent.url" in p for p in problems)
+    assert any("on_arr_failure" in p for p in problems)
+    assert settings_problems({"qbittorrent": "not a section"}) == [
+        "Some settings are missing or not in the expected form "
+        "(for example a section that should be a list is a single value)."]
+
+
 def test_settings_page_offers_the_new_controls_and_not_the_database_path_field(client, config_path):
     html = client.get("/config").get_data(as_text=True)
     assert "All settings as text" in html and "Earlier versions" in html

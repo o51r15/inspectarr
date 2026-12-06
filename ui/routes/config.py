@@ -134,12 +134,12 @@ def _validation_error(data: dict) -> str | None:
     path_err = _validate_paths(data)
     if path_err:
         return path_err
-    try:
-        from core.config import _parse_config
-        _parse_config(data)
-        return None
-    except Exception as exc:
-        return safe_error(exc)
+    # Every problem, in sentences core.config wrote itself (no exception text
+    # reaches the page). The old safe_error(exc) kept only the first line of
+    # the exception, which was always just "Config validation failed:".
+    from core.config import settings_problems
+    problems = settings_problems(data)
+    return "; ".join(problems) if problems else None
 
 
 @config_bp.route("/config", methods=["GET"])
@@ -305,11 +305,13 @@ def settings_import():
         return jsonify({"ok": False, "message": "That file holds no settings."}), 400
     try:
         settings_schema.restore_secrets(doc.data, _load_raw(config_path))
-    except settings_schema.FieldError as e:
-        return jsonify({"ok": False, "message": f"Not saved: {e}"}), 400
-    err = _validation_error(config_store.to_plain(doc.data))
-    if err:
-        return jsonify({"ok": False, "message": f"Not saved, the settings would not load: {err}"}), 400
+    except settings_schema.FieldError:
+        return jsonify({"ok": False, "message": (
+            "Not saved: the file has a masked password or key (••••••••) that this "
+            "Inspectarr has nothing saved for. Type the real value in, or remove that line.")}), 400
+    problems = _validation_error(config_store.to_plain(doc.data))
+    if problems:
+        return jsonify({"ok": False, "message": "Not saved, the settings would not load: " + problems}), 400
     config_store.save_document(config_path, doc, "uploaded settings file")
     return jsonify({"ok": True, "message": "Settings replaced with the uploaded file. "
                                            "The previous version is under Earlier versions."})

@@ -633,7 +633,7 @@ def load_config(path: str = "config.yaml") -> AppConfig:
     return cfg
 
 
-def _parse_config(raw: dict) -> AppConfig:
+def _parse_config(raw: dict, validate: bool = True) -> AppConfig:
     # qBittorrent
     qb = raw["qbittorrent"]
     qbit_cfg = QBittorrentConfig(
@@ -744,7 +744,8 @@ def _parse_config(raw: dict) -> AppConfig:
             password=dl_raw.get("password", ""),
         )
 
-    _validate(raw, rules, arrs_cfg)
+    if validate:
+        _validate(raw, rules, arrs_cfg)
 
     p_raw = raw.get("prowlarr", {})
     s_raw = p_raw.get("scoring", {})
@@ -851,7 +852,30 @@ def _parse_config(raw: dict) -> AppConfig:
     )
 
 
+def settings_problems(raw: dict) -> list[str]:
+    """Everything wrong with `raw`, as plain sentences ([] when it loads).
+
+    For the pages that check settings before saving them. Built without
+    passing exception text along: every message is one this module wrote,
+    so none can carry a path or a stack trace to the browser.
+    """
+    try:
+        cfg = _parse_config(copy.deepcopy(raw), validate=False)
+    except Exception:
+        return ["Some settings are missing or not in the expected form "
+                "(for example a section that should be a list is a single value)."]
+    return _problems(raw, cfg.rules, cfg.arrs)
+
+
 def _validate(raw: dict, rules: list[Rule], arrs: ArrsConfig) -> None:
+    errors = _problems(raw, rules, arrs)
+    if errors:
+        raise ValueError(
+            "Config validation failed:\n" + "\n".join(f"  - {e}" for e in errors)
+        )
+
+
+def _problems(raw: dict, rules: list[Rule], arrs: ArrsConfig) -> list[str]:
     errors: list[str] = []
 
     tc = raw.get("torrent_client", "qbittorrent").lower()
@@ -947,10 +971,7 @@ def _validate(raw: dict, rules: list[Rule], arrs: ArrsConfig) -> None:
         for pattern in rule.conditions.bad_filename_patterns:
             try:
                 re.compile(pattern)
-            except re.error as exc:
-                errors.append(f"Rule '{rule.name}': invalid regex pattern '{pattern}': {exc}")
+            except re.error:
+                errors.append(f"Rule '{rule.name}': '{pattern}' is not a valid regular expression")
 
-    if errors:
-        raise ValueError(
-            "Config validation failed:\n" + "\n".join(f"  - {e}" for e in errors)
-        )
+    return errors
