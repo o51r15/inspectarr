@@ -10,9 +10,9 @@ Every test gets:
   * no network: any socket connect raises, so a forgotten outbound call
     fails loudly instead of hanging the suite.
 """
-import base64
 import copy
 import os
+import re
 import socket
 import sys
 
@@ -157,13 +157,55 @@ def client(app):
     return app.test_client()
 
 
+USERNAME, PASSWORD = "admin", "s3cret-pass"
+
+
+@pytest.fixture(autouse=True)
+def fresh_sign_in_limits():
+    """Failed sign-ins are counted in memory per process; start each test clean."""
+    from ui.auth import reset_failures
+    reset_failures()
+    yield
+    reset_failures()
+
+
 @pytest.fixture
-def auth_header(config_path):
-    """Turn auth on (hashed password) and return a valid Basic header."""
+def auth_on(config_path):
+    """Turn sign-in on with a hashed password; returns (username, password)."""
     from werkzeug.security import generate_password_hash
     data = read_config(config_path)
-    data["web"]["auth"] = {"enabled": True, "username": "admin",
-                           "password": generate_password_hash("s3cret-pass")}
+    data["web"]["auth"] = {"enabled": True, "username": USERNAME,
+                           "password": generate_password_hash(PASSWORD)}
     write_config(config_path, data)
-    token = base64.b64encode(b"admin:s3cret-pass").decode()
-    return {"Authorization": f"Basic {token}"}
+    return USERNAME, PASSWORD
+
+
+_CSRF = re.compile(r'name="csrf" value="([^"]+)"')
+
+
+def login_csrf(client) -> str:
+    """The csrf token the sign-in form carries for this client's session."""
+    html = client.get("/login").get_data(as_text=True)
+    m = _CSRF.search(html)
+    assert m, "sign-in form has no csrf field"
+    return m.group(1)
+
+
+def sign_in(client, username=USERNAME, password=PASSWORD, remember=False,
+            next_url=None):
+    """Sign in through the real form, the way a browser does."""
+    form = {"csrf": login_csrf(client), "username": username, "password": password}
+    if remember:
+        form["remember"] = "on"
+    if next_url is not None:
+        form["next"] = next_url
+    return client.post("/login", data=form)
+
+
+@pytest.fixture
+def signed_in(app, auth_on):
+    """A test client that has signed in."""
+    c = app.test_client()
+    resp = sign_in(c)
+    assert resp.status_code == 302, resp.get_data(as_text=True)[:300]
+    return c

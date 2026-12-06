@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/legacy.css') }}?v={{ app_version }}">
 </head>
 <body>
+{% block layout %}
 <div class="layout">
 
   <aside class="sidebar" aria-label="Sidebar">
@@ -35,7 +36,12 @@
       {% endfor %}
     </nav>
     <div class="sidebar-foot">
-      {% if auth_enabled %}<a href="/logout">{{ icon('logout') }} Log out</a>{% endif %}
+      {% if auth_enabled and signed_in_user %}
+      <form method="post" action="/logout" class="signout-form">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button type="submit" class="signout-btn" title="Signed in as {{ signed_in_user }}">{{ icon('logout') }} Sign out</button>
+      </form>
+      {% endif %}
       <a href="https://buymeacoffee.com/o51r15" target="_blank" rel="noopener">{{ icon('heart') }} Support the project</a>
       <a href="/system/updates" title="Running version">v{{ app_version }}</a>
     </div>
@@ -72,6 +78,7 @@
     </div>
   </main>
 </div>
+{% endblock %}
 
 <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
   <form method="dialog">

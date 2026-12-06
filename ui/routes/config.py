@@ -202,6 +202,37 @@ def config_save():
     return redirect(url_for("config.config_view") + "?toast=Configuration+saved&level=success")
 
 
+# --- API key for /api/* (ui/auth.py) -------------------------------------------
+
+@config_bp.route("/config/api-key", methods=["GET"])
+def api_key_get():
+    from ui.auth import api_key_status
+    return jsonify({"ok": True, **api_key_status(current_app.config.get("STATE"))})
+
+
+@config_bp.route("/config/api-key/new", methods=["POST"])
+def api_key_new():
+    """A new key, replacing any old one. Returned once; only its hash is kept."""
+    from ui.auth import api_key_status, new_api_key
+    state = current_app.config.get("STATE")
+    if state is None:
+        return jsonify({"ok": False, "message": "The database is not available."}), 503
+    key = new_api_key(state)
+    state.write_log({"level": "INFO", "event": "api_key_created"})
+    return jsonify({"ok": True, "key": key, **api_key_status(state)})
+
+
+@config_bp.route("/config/api-key/revoke", methods=["POST"])
+def api_key_revoke():
+    from ui.auth import api_key_status, revoke_api_key
+    state = current_app.config.get("STATE")
+    if state is None:
+        return jsonify({"ok": False, "message": "The database is not available."}), 503
+    revoke_api_key(state)
+    state.write_log({"level": "INFO", "event": "api_key_revoked"})
+    return jsonify({"ok": True, **api_key_status(state)})
+
+
 # --- Earlier versions, download and upload (settings live in the database) ---
 
 _SOURCE_LABELS = {

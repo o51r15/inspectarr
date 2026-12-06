@@ -76,6 +76,8 @@ def test_every_password_box_on_the_settings_page_is_shielded_from_autofill():
     root = os.path.join(os.path.dirname(__file__), "..", "ui", "templates")
     boxes = []
     for path in glob.glob(os.path.join(root, "**", "*.html"), recursive=True):
+        if os.path.basename(path) == "login.html":
+            continue    # the one box a password manager SHOULD fill (below)
         text = open(path, encoding="utf-8").read()
         boxes += [(os.path.basename(path), tag) for tag in
                   re.findall(r'<input\s+type="password"[^>]*>', text, flags=re.S)]
@@ -83,3 +85,12 @@ def test_every_password_box_on_the_settings_page_is_shielded_from_autofill():
     for name, tag in boxes:
         assert "readonly" in tag and "data-secret" in tag, f"{name}: {tag[:80]}"
         assert 'autocomplete="off"' in tag, f"{name}: {tag[:80]}"
+
+
+def test_sign_in_box_is_left_open_to_password_managers():
+    path = os.path.join(os.path.dirname(__file__), "..", "ui", "templates", "login.html")
+    text = open(path, encoding="utf-8").read()
+    tags = re.findall(r'<input\s+type="password"[^>]*>', text, flags=re.S)
+    assert len(tags) == 1
+    assert 'autocomplete="current-password"' in tags[0]
+    assert "readonly" not in tags[0] and "data-secret" not in tags[0]

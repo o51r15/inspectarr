@@ -733,11 +733,58 @@
     setTimeout(() => { window.location.href = '/config#system'; window.location.reload(); }, 1200);
   }
 
-  // Load backups and versions when the System pane is shown
+  // ---- API key ----
+  function showApiKeyStatus(d) {
+    const el = document.getElementById('api-key-status');
+    if (!el) return;
+    if (d.exists) {
+      const when = d.created ? whenSaved(d.created) : 'an earlier date';
+      el.textContent = 'A key ending in …' + (d.hint || '????') + ' was created ' + when + '.';
+    } else {
+      el.textContent = 'No API key yet. Scripts cannot use /api/… while sign-in is on.';
+    }
+    const create = document.getElementById('api-key-create');
+    const revoke = document.getElementById('api-key-revoke');
+    if (create) create.textContent = d.exists ? 'Replace the key' : 'Create a key';
+    if (revoke) revoke.style.display = d.exists ? '' : 'none';
+  }
+
+  function loadApiKey() {
+    fetch('/config/api-key').then(r => r.json()).then(showApiKeyStatus).catch(() => {});
+  }
+
+  function newApiKey() {
+    const replacing = document.getElementById('api-key-revoke')
+      && document.getElementById('api-key-revoke').style.display !== 'none';
+    if (replacing && !confirm('Replace the API key? Anything using the old key stops working.')) return;
+    fetch('/config/api-key/new', {method: 'POST'})
+      .then(r => r.json())
+      .then(d => {
+        if (!d.ok) { setStatus('api-key-status', d.message, false); return; }
+        document.getElementById('api-key-value').textContent = d.key;
+        document.getElementById('api-key-new').style.display = '';
+        showApiKeyStatus(d);
+      })
+      .catch(() => setStatus('api-key-status', 'Request failed', false));
+  }
+
+  function revokeApiKey() {
+    if (!confirm('Revoke the API key? Anything using it stops working.')) return;
+    fetch('/config/api-key/revoke', {method: 'POST'})
+      .then(r => r.json())
+      .then(d => {
+        document.getElementById('api-key-new').style.display = 'none';
+        document.getElementById('api-key-value').textContent = '';
+        showApiKeyStatus(d);
+      })
+      .catch(() => setStatus('api-key-status', 'Request failed', false));
+  }
+
+  // Load backups, versions and the API key when the System pane is shown
   const origShowPane = showPane;
   showPane = function(pane) {
     origShowPane(pane);
-    if (resolvePane(pane) === 'system') { loadBackups(); loadVersions(); }
+    if (resolvePane(pane) === 'system') { loadBackups(); loadVersions(); loadApiKey(); }
     if (pane === 'ai') {
       loadOllamaModels(); loadSystemPrompt(); loadBatchCalibration();
     }
@@ -1110,7 +1157,7 @@
   }
 
   // Re-fire deferred hooks for the initial pane (wrapper + functions defined above)
-  if (_initialPane === 'system') { loadBackups(); loadVersions(); }
+  if (_initialPane === 'system') { loadBackups(); loadVersions(); loadApiKey(); }
   if (_initialPane === 'ai') {
     loadOllamaModels(); loadSystemPrompt(); loadBatchCalibration();
   }

@@ -11,6 +11,7 @@ Usage:
   python inspectarr.py --config /path      # import an old config.yaml on first start
   python inspectarr.py --dry-run           # flag matches, take no action
   python inspectarr.py --test              # test every configured connection and exit
+  python inspectarr.py --reset-password    # set a new web UI password (asks for it)
 
 For the web UI with a built-in scheduler daemon, run web.py instead.
 """
@@ -32,6 +33,8 @@ def parse_args() -> argparse.Namespace:
                    help="Run as a headless daemon — continuous scan loop without the web UI")
     p.add_argument("--retry-now", action="store_true",
                    help="Force flush retry queue — bypasses timing and exhaustion cap, then scans")
+    p.add_argument("--reset-password", action="store_true",
+                   help="Set a new password for the web UI sign-in (asks for it), then exit")
     p.add_argument("--test",      action="store_true",
                    help="Test every configured connection and exit "
                         "(exit 1 if any configured service is unreachable)")
@@ -42,6 +45,37 @@ def _settings(args) -> str:
     """The settings database (an old config.yaml is imported on first start)."""
     from core import settings_store
     return settings_store.prepare(args.config, announce=None)
+
+
+def _reset_password(args, read_password=None) -> int:
+    """Set a new web UI password from the command line (the way back in when
+    it is forgotten). Asks twice, stores only its hash, keeps the username,
+    and signs every browser out. Returns a process exit code."""
+    import getpass
+    from werkzeug.security import generate_password_hash
+    from core import config_store
+
+    read_password = read_password or getpass.getpass
+    location = _settings(args)
+    doc = config_store.load_document(location)
+    web = doc.data.get("web") or {}
+    auth = web.get("auth") or {}
+    username = str(auth.get("username") or "admin")
+    print(f"New password for '{username}'.")
+    first = read_password("New password: ")
+    if len(first) < 8:
+        print("ERROR: use at least 8 characters. Nothing was changed.")
+        return 1
+    if read_password("Type it again: ") != first:
+        print("ERROR: the two did not match. Nothing was changed.")
+        return 1
+    config_store.merge_into(doc.data, {"web": {"auth": {
+        "username": username, "password": generate_password_hash(first)}}})
+    config_store.save_document(location, doc, "password reset (command line)")
+    enabled = bool(auth.get("enabled"))
+    print("Password changed. Every browser has been signed out."
+          + ("" if enabled else " (Sign-in is off: turn it on under Settings -> System -> Login.)"))
+    return 0
 
 
 def _run_connection_test(args) -> int:
@@ -171,6 +205,9 @@ def main():
     # open the database, start a scheduler or touch a torrent.
     if args.test:
         sys.exit(_run_connection_test(args))
+
+    if args.reset_password:
+        sys.exit(_reset_password(args))
 
     if args.daemon:
         _run_daemon(args)

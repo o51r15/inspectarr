@@ -47,13 +47,17 @@ def test_health_is_open(client):
 
 
 @pytest.mark.parametrize("path", PAGES)
-def test_auth_required_when_enabled(app, auth_header, path):
+def test_auth_required_when_enabled(app, auth_on, path):
+    from tests.conftest import sign_in
     c = app.test_client()
-    assert c.get(path).status_code == 401
-    assert c.get(path, headers=auth_header).status_code == 200
+    resp = c.get(path, headers={"Accept": "text/html"})
+    assert resp.status_code == 302
+    assert resp.headers["Location"].startswith("/login?next=")
+    sign_in(c)
+    assert c.get(path, headers={"Accept": "text/html"}).status_code == 200
 
 
-def test_health_open_with_auth_on(app, auth_header):
+def test_health_open_with_auth_on(app, auth_on):
     assert app.test_client().get("/api/health").status_code in (200, 503)
 
 

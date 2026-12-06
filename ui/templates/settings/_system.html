@@ -24,7 +24,32 @@
               <span class="hint">Leave it as it is to keep your current password.</span>
             </div>
           </div>
-          <p class="hint m-0">Takes effect as soon as you save; no restart needed.</p>
+          <p class="hint m-0">Takes effect as soon as you save; no restart needed. Changing the
+            username or password signs every browser out.</p>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">API key</div>
+          <p class="hint mb-12">For scripts and other apps that call <code>/api/…</code> while sign-in is on:
+            send the key in an <code>X-Api-Key</code> header. Only a fingerprint of it is kept, so it is
+            shown once, when you create it. <code>/api/health</code> never needs it.</p>
+          <div id="api-key-status" class="mb-12 text-sm" role="status">Loading…</div>
+          <div id="api-key-new" class="alert alert-warn mb-12 d-none">
+            <div class="flex-1">
+              <strong>Copy this key now: it will not be shown again.</strong>
+              <div class="flex gap-8 items-center mt-8">
+                <code id="api-key-value" class="mono text-sm"></code>
+                <button type="button" class="btn btn-ghost btn-xs" data-action="call" data-fn="copyText"
+                        data-args='["api-key-value"]'>Copy</button>
+              </div>
+            </div>
+          </div>
+          <div class="flex gap-8">
+            <button type="button" class="btn btn-ghost btn-sm" id="api-key-create" data-action="call"
+                    data-fn="newApiKey">Create a key</button>
+            <button type="button" class="btn btn-ghost btn-sm text-danger" id="api-key-revoke" data-action="call"
+                    data-fn="revokeApiKey">Revoke</button>
+          </div>
         </div>
 
         <div class="form-section">
