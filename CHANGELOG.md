@@ -7,6 +7,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed - Sign-in page instead of the browser pop-up (breaking for scripts)
+
+- **Signing in is now a page** (`/login`) instead of the browser's
+  username/password pop-up. Your password manager can fill it. A session
+  lasts 12 hours, or 30 days with **Keep me signed in**. You come back to
+  the page you were on.
+- **Sign out** in the sidebar now really signs you out (the pop-up could not).
+- **Changing the username or password signs every browser out.**
+- **Scripts: HTTP Basic auth no longer works.** Create an API key under
+  **Settings → System → API key** and send it as the `X-Api-Key` header to
+  `/api/*`. It is shown once; only its hash is stored. `/api/health` (no
+  `?deps`) stays open for Docker's healthcheck, and webhooks keep their own
+  secret.
+- After five wrong passwords from one address, sign-in pauses for 30 seconds,
+  doubling each time up to 15 minutes. Sign-ins, failures and sign-outs are
+  written to System → Events.
+- **Forgot the password?** `docker exec -it inspectarr python inspectarr.py
+  --reset-password` sets a new one.
+- If the settings cannot be read, pages answer 503 instead of letting anyone
+  in.
+- The session signing key is kept in the database, so a restart no longer
+  signs you out. `FLASK_SECRET_KEY` still overrides it. Set
+  `INSPECTARR_SECURE_COOKIES=1` when Inspectarr is only reached over HTTPS.
+
 ### Changed - Settings live in the database
 
 - **Every setting is now kept in `inspectarr.db`** instead of `config.yaml`.

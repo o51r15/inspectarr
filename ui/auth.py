@@ -1,47 +1,149 @@
 """
-ui/auth.py — HTTP Basic Auth enforcement
+ui/auth.py -- sign-in for the web UI, and API keys for scripts.
 
-Registered as a before_request hook in create_app() so every route —
-including any added in future — is covered automatically.
+When web.auth.enabled is on:
 
-read_auth_block() is also imported by web.py for the context processor
-that injects auth_enabled into all templates.
+  * browsers sign in on /login and get a signed session cookie (HttpOnly,
+    SameSite=Lax). A session lasts 12 hours, or 30 days with "Keep me signed
+    in". Changing the username or password signs every session out.
+  * page visits without a session are sent to /login (and back afterwards);
+    background requests and scripts get a JSON 401 -- never a
+    WWW-Authenticate header, which is what made browsers show the old pop-up.
+  * /api/* also accepts an API key (X-Api-Key header) created in
+    Settings -> System. Only its SHA-256 is stored.
+  * repeated wrong passwords from one address get a growing pause.
 
-Config is read fresh per-request via a cheap yaml.safe_load of just the
-web.auth block.  No full config parse or validation, so a broken config
-never locks the user out of the UI.
+Always open: /login, /static/*, /webhook/* (their own secret) and the bare
+/api/health probe (Docker's healthcheck).
 
-Fails open on any config read error (homelab posture: prefer access over
-lockout).
+Fails closed: if the settings cannot be read, every protected page answers
+503 rather than letting anyone in (this replaces the old fail-open SEC-04).
 
-H-01: Passwords are now stored as werkzeug hashes (pbkdf2/scrypt).
-Legacy plaintext passwords are auto-migrated on first successful login.
+Passwords are stored as werkzeug hashes (H-01); a legacy plaintext password
+is upgraded on the first successful sign-in.
 """
+from __future__ import annotations
+
+import hashlib
 import hmac
 import logging
+import secrets
+import threading
+import time
 from urllib.parse import urlparse
 
-import yaml
-from flask import request, Response
+from flask import (Blueprint, Response, current_app, jsonify, redirect, render_template,
+                   request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 log = logging.getLogger("inspectarr")
 
+auth_bp = Blueprint("auth", __name__)
+
 _HASH_PREFIXES = ("pbkdf2:", "scrypt:")
+SHORT_SESSION_S = 12 * 3600
+LONG_SESSION_S = 30 * 86400
+
+FREE_TRIES = 5            # wrong passwords before the first pause
+FIRST_PAUSE_S = 30
+MAX_PAUSE_S = 15 * 60
 
 
 def _is_hashed(value: str) -> bool:
-    """Return True if the value looks like a werkzeug password hash."""
     return isinstance(value, str) and value.startswith(_HASH_PREFIXES)
 
 
+# --- reading the login settings ----------------------------------------------
+
+class SettingsUnreadable(Exception):
+    pass
+
+
+def read_auth_block(config_path: str) -> dict:
+    """The web.auth settings. {} if they cannot be read (for display only:
+    check_auth uses _auth_settings, which fails closed)."""
+    try:
+        return _auth_settings(config_path)
+    except SettingsUnreadable:
+        return {}
+
+
+def _auth_settings(config_path: str) -> dict:
+    try:
+        from core.config import load_raw_config
+        raw = load_raw_config(config_path) or {}
+        return (raw.get("web") or {}).get("auth") or {}
+    except Exception as exc:
+        raise SettingsUnreadable() from exc
+
+
+def _fingerprint(auth: dict) -> str:
+    """Changes whenever the username or password does, ending old sessions."""
+    material = f"{auth.get('username', '')}\0{auth.get('password', '')}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:24]
+
+
+def _signed_in(auth: dict) -> bool:
+    user = session.get("user")
+    if not user or not isinstance(user, str):
+        return False
+    if time.time() > float(session.get("exp") or 0):
+        return False
+    if not hmac.compare_digest(str(session.get("fp") or ""), _fingerprint(auth)):
+        return False
+    return hmac.compare_digest(user, str(auth.get("username", "")))
+
+
+# --- API keys -------------------------------------------------------------------
+
+def _state():
+    return current_app.config.get("STATE")
+
+
+def _key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def api_key_status(state) -> dict:
+    if state is None or not state.get_app_state("api_key_hash"):
+        return {"exists": False}
+    return {"exists": True, "hint": state.get_app_state("api_key_hint") or "",
+            "created": state.get_app_state("api_key_created") or ""}
+
+
+def new_api_key(state) -> str:
+    """Make a new key (replacing any old one) and return it. Shown once."""
+    from datetime import datetime, timezone
+    key = "ia_" + secrets.token_urlsafe(32)
+    state.set_app_state("api_key_hash", _key_hash(key))
+    state.set_app_state("api_key_hint", key[-4:])
+    state.set_app_state("api_key_created", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return key
+
+
+def revoke_api_key(state) -> None:
+    for k in ("api_key_hash", "api_key_hint", "api_key_created"):
+        state.set_app_state(k, "")
+
+
+def _api_key_ok() -> bool:
+    key = request.headers.get("X-Api-Key") or ""
+    state = _state()
+    if not key or state is None:
+        return False
+    stored = state.get_app_state("api_key_hash") or ""
+    return bool(stored) and hmac.compare_digest(stored, _key_hash(key))
+
+
+# --- the gate on every request ----------------------------------------------------
+
 def _cross_origin_write() -> bool:
     """
-    SEC-1 (CSRF): with HTTP Basic Auth the browser auto-attaches credentials,
-    so a malicious page can fire form POSTs at the UI (config save, torrent
-    delete, log clear). Browsers send Origin (and/or Referer) on such
-    requests — reject writes whose origin host doesn't match our Host.
-    Non-browser clients (curl, scripts) send neither header and are allowed.
+    SEC-1 (CSRF): a page on another site can make the browser send forms
+    here with the session cookie attached. Browsers send Origin (and/or
+    Referer) on such requests -- reject writes whose origin host doesn't
+    match our Host. Non-browser clients (curl, scripts) send neither header
+    and are allowed (they need an API key on /api/* when sign-in is on).
     """
     if request.method not in ("POST", "PUT", "DELETE", "PATCH"):
         return False
@@ -53,38 +155,121 @@ def _cross_origin_write() -> bool:
     return False
 
 
-def read_auth_block(config_path: str) -> dict:
-    """
-    Return the raw web.auth dict.  Returns {} on any error (fail-open).
+def _wants_page() -> bool:
+    """A browser navigating to a page (redirect to /login) rather than a
+    script or a background request (JSON 401)."""
+    return request.method == "GET" and "text/html" in (request.headers.get("Accept") or "")
 
-    Goes through the config parse cache (ROADMAP item 14). This runs on every
-    single request, and a full YAML parse measured 9.6 ms -- the single
-    largest fixed cost on a page render.
 
-    Still effectively fresh per request: the cache revalidates the file
-    signature (mtime_ns, size, inode) before serving, so a password changed
-    on disk is picked up on the very next request exactly as before. Only the
-    redundant reparse is skipped, never the check.
+def _safe_next(target: str | None) -> str:
+    """Only paths on this site: no scheme, no host, no //evil.example."""
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return "/"
+    return target
 
-    Fail-open on error is unchanged and deliberate (SEC-04, accepted risk).
-    """
+
+def check_auth(config_path: str):
+    """before_request hook. Returns a response to stop the request, or None."""
+    path = request.path
+    if path.startswith("/static/") or path.startswith("/webhook/"):
+        return None
+    # The bare health probe stays open for Docker's healthcheck; ?deps=1
+    # reaches out to the network, so that variant needs sign-in.
+    if path == "/api/health" and not request.args.get("deps"):
+        return None
+
+    if _cross_origin_write():
+        return Response("Cross-origin request rejected.", 403)
+
+    if path in ("/login", "/logout"):
+        return None
+
     try:
-        from core.config import load_raw_config
-        raw = load_raw_config(config_path) or {}
-        return raw.get("web", {}).get("auth", {})
+        auth = _auth_settings(config_path)
+    except SettingsUnreadable:
+        log.error("Sign-in check: the settings could not be read; refusing the request")
+        return Response("Inspectarr could not read its settings, so it cannot check who you are. "
+                        "See the server log (docker logs inspectarr).", 503,
+                        {"Content-Type": "text/plain; charset=utf-8"})
+
+    if not auth.get("enabled", False):
+        return None
+    if path.startswith("/api/") and _api_key_ok():
+        return None
+    if _signed_in(auth):
+        return None
+
+    if _wants_page():
+        nxt = request.full_path if request.query_string else path
+        return redirect(url_for("auth.login", next=_safe_next(nxt)))
+    return jsonify({"ok": False, "message": "Sign in to Inspectarr first.",
+                    "signed_in": False}), 401
+
+
+# --- repeated wrong passwords -----------------------------------------------------
+
+_FAILS: dict = {}
+_FAILS_LOCK = threading.Lock()
+
+
+def _client_ip() -> str:
+    return request.remote_addr or "unknown"
+
+
+def _pause_left(ip: str) -> int:
+    with _FAILS_LOCK:
+        _, until = _FAILS.get(ip, (0, 0.0))
+    return max(0, int(until - time.time() + 0.999))
+
+
+def _record_failure(ip: str) -> None:
+    with _FAILS_LOCK:
+        count, _ = _FAILS.get(ip, (0, 0.0))
+        count += 1
+        pause = 0.0
+        if count >= FREE_TRIES:
+            pause = min(MAX_PAUSE_S, FIRST_PAUSE_S * 2 ** (count - FREE_TRIES))
+        _FAILS[ip] = (count, time.time() + pause)
+
+
+def _clear_failures(ip: str) -> None:
+    with _FAILS_LOCK:
+        _FAILS.pop(ip, None)
+
+
+def reset_failures() -> None:
+    """For tests."""
+    with _FAILS_LOCK:
+        _FAILS.clear()
+
+
+# --- the sign-in form ------------------------------------------------------------
+
+def csrf_token() -> str:
+    token = session.get("csrf")
+    if not token:
+        token = secrets.token_urlsafe(24)
+        session["csrf"] = token
+    return token
+
+
+def _csrf_ok() -> bool:
+    sent = request.form.get("csrf") or ""
+    return bool(sent) and hmac.compare_digest(sent, str(session.get("csrf") or ""))
+
+
+def _event(level: str, event: str, **fields) -> None:
+    state = _state()
+    if state is None:
+        return
+    try:
+        state.write_log({"level": level, "event": event, "ip": _client_ip(), **fields})
     except Exception:
-        return {}
+        log.debug("could not record %s", event, exc_info=True)
 
 
-def _migrate_password(config_path: str, plaintext: str):
-    """
-    H-01: Auto-migrate a plaintext password to a werkzeug hash.
-
-    Writes through core.config_store: only web.auth.password changes, so the
-    user's comments and every other key survive, and the write is atomic
-    (temp -> fsync -> replace, with the bind-mount fallback). Best-effort --
-    failures are logged but never block authentication.
-    """
+def _migrate_password(config_path: str, plaintext: str) -> None:
+    """H-01: replace a legacy plaintext password with its hash (best effort)."""
     try:
         from core import config_store
         doc = config_store.load_document(config_path)
@@ -96,69 +281,87 @@ def _migrate_password(config_path: str, plaintext: str):
         log.warning(f"Password migration failed (non-fatal): {exc}")
 
 
-def check_auth(config_path: str):
-    """
-    Intended for use as a Flask before_request hook.
+def _render_login(error: str = "", status: int = 200, username: str = ""):
+    return render_template("login.html", error=error, username=username,
+                           next=_safe_next(request.values.get("next")),
+                           signed_out=request.args.get("signed_out") == "1",
+                           csrf=csrf_token()), status
 
-    /logout is always exempt — that route returns 401 itself to clear
-    the browser's cached credentials.
 
-    Returns a 401 Response if auth is enabled and credentials are
-    wrong or missing.  Returns None to let the request proceed.
-    """
-    if request.path == "/logout":
-        return None
-
-    # Webhook endpoints use their own shared-secret auth
-    if request.path.startswith("/webhook/"):
-        return None
-
-    # The bare /api/health probe is exempt: Docker's HEALTHCHECK runs inside
-    # the container with no credentials, and gating it behind auth would mark
-    # every auth-enabled deployment unhealthy. It exposes only version,
-    # database state and scheduler state -- no config, paths or service names.
-    # ?deps=1 reaches out to the network, so that variant is NOT exempt and
-    # the route re-checks auth itself.
-    if request.path == "/api/health" and not request.args.get("deps"):
-        return None
-
-    if _cross_origin_write():
-        return Response("Cross-origin request rejected.", 403)
-
+@auth_bp.route("/login", methods=["GET", "POST"])
+def login():
+    config_path = current_app.config["CONFIG_PATH"]
     auth = read_auth_block(config_path)
+    nxt = _safe_next(request.values.get("next"))
+    if not auth.get("enabled"):
+        return redirect(nxt)
+    if request.method == "GET":
+        if _signed_in(auth):
+            return redirect(nxt)
+        return _render_login()
 
-    if not auth.get("enabled", False):
-        return None
+    ip = _client_ip()
+    username = (request.form.get("username") or "").strip()
+    if not _csrf_ok():
+        return _render_login("Your sign-in page had expired. Please try again.", 400, username)
+    wait = _pause_left(ip)
+    if wait:
+        return _render_login(f"Too many wrong passwords. Try again in {wait} seconds.", 429, username)
 
-    creds = request.authorization
-    if not creds:
-        return Response(
-            "Authentication required.",
-            401,
-            {"WWW-Authenticate": 'Basic realm="Inspectarr"'},
-        )
-
-    # SEC-3: constant-time comparison for username
-    username_ok = hmac.compare_digest(
-        creds.username or "", str(auth.get("username", ""))
-    )
-
-    stored_pw = str(auth.get("password", ""))
-    provided_pw = creds.password or ""
-
-    if _is_hashed(stored_pw):
-        # H-01: verify against werkzeug hash
-        password_ok = check_password_hash(stored_pw, provided_pw)
+    password = request.form.get("password") or ""
+    stored = str(auth.get("password", ""))
+    user_ok = hmac.compare_digest(username, str(auth.get("username", "")))
+    if _is_hashed(stored):
+        pass_ok = check_password_hash(stored, password)
     else:
-        # Legacy plaintext — constant-time compare, then auto-migrate
-        password_ok = hmac.compare_digest(provided_pw, stored_pw)
-        if username_ok and password_ok:
-            _migrate_password(config_path, provided_pw)
+        pass_ok = bool(stored) and hmac.compare_digest(password, stored)
 
-    if not username_ok or not password_ok:
-        return Response(
-            "Authentication required.",
-            401,
-            {"WWW-Authenticate": 'Basic realm="Inspectarr"'},
-        )
-    return None
+    if not (user_ok and pass_ok):
+        _record_failure(ip)
+        _event("WARNING", "sign_in_failed", username=username[:64])
+        return _render_login("That username and password don't match.", 401, username)
+
+    if not _is_hashed(stored):
+        _migrate_password(config_path, password)
+        auth = read_auth_block(config_path)
+
+    _clear_failures(ip)
+    remember = request.form.get("remember") == "on"
+    session.clear()
+    session.permanent = remember
+    session["user"] = username
+    session["fp"] = _fingerprint(auth)
+    session["exp"] = time.time() + (LONG_SESSION_S if remember else SHORT_SESSION_S)
+    session["csrf"] = secrets.token_urlsafe(24)
+    _event("INFO", "signed_in", username=username[:64], remember=remember)
+    return redirect(nxt)
+
+
+@auth_bp.route("/logout", methods=["GET", "POST"])
+def logout():
+    """Sign out. POST with the form's token; a plain GET (an old bookmark)
+    only shows the sign-in page, so another site cannot sign you out."""
+    if request.method == "POST" and _csrf_ok():
+        if session.get("user"):
+            _event("INFO", "signed_out", username=str(session.get("user"))[:64])
+        session.clear()
+        return redirect(url_for("auth.login", signed_out="1"))
+    return redirect(url_for("auth.login"))
+
+
+# --- the session signing key --------------------------------------------------------
+
+def session_secret(state) -> str:
+    """Kept in the database so a restart does not sign everyone out.
+    FLASK_SECRET_KEY in the environment still wins."""
+    import os
+    env = os.environ.get("FLASK_SECRET_KEY")
+    if env:
+        return env
+    if state is None:
+        return secrets.token_hex(32)
+    key = state.get_app_state("session_secret")
+    if not key:
+        key = secrets.token_hex(32)
+        state.set_app_state("session_secret", key)
+    return key

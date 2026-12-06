@@ -18,7 +18,7 @@
     "testProwlarr", "resetScoringDefaults", "syncAiEnabled", "testOllama", "pullModel",
     "loadOllamaModels", "onBatchInput",
     "onBatchCommit", "createBackup", "deleteBackup",
-    "loadVersions", "restoreVersion", "uploadSettings",
+    "loadVersions", "restoreVersion", "uploadSettings", "newApiKey", "revokeApiKey",
   ]);
 
   function call(name, args) {

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Sign in — inspectarr{% endblock %}
+
+{#- The sign-in page replaces the whole layout (no sidebar), but keeps
+    base.html's <head>: its one hash-allowed theme script and stylesheets. -#}
+{% block layout %}
+<main class="auth-page">
+  <button type="button" class="btn btn-ghost btn-icon auth-theme" id="theme-btn" data-action="toggle-theme"
+          aria-label="Switch light or dark theme" title="Switch light / dark">{{ icon('sun') }}</button>
+
+  <section class="auth-card" aria-labelledby="auth-title">
+    <div class="auth-brand">
+      <img src="{{ url_for('static', filename='logo.svg') }}" alt="" class="auth-logo">
+      <h1 class="auth-title" id="auth-title">Sign in to Inspectarr</h1>
+      <p class="auth-sub">Watching your downloads so you don't have to.</p>
+    </div>
+
+    {% if signed_out and not error %}
+    <div class="alert alert-ok mb-16" role="status">{{ icon('check') }} <span>You're signed out.</span></div>
+    {% endif %}
+    {% if error %}
+    <div class="alert alert-error mb-16" role="alert">{{ icon('alert') }} <span>{{ error }}</span></div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('auth.login') }}" class="auth-form" novalidate>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" value="{{ username }}"
+               autocomplete="username" autocapitalize="none" spellcheck="false" required
+               {% if not username %}autofocus{% endif %}>
+      </div>
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" required
+               {% if username %}autofocus{% endif %}>
+      </div>
+      <div class="toggle-row auth-remember">
+        <input type="checkbox" id="remember" name="remember">
+        <label for="remember">Keep me signed in for 30 days</label>
+      </div>
+      <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+
+    <p class="auth-foot">Forgot the password? Set a new one with
+      <code>docker exec -it inspectarr python inspectarr.py --reset-password</code></p>
+  </section>
+</main>
+{% endblock %}

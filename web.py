@@ -21,7 +21,7 @@ import sys
 from datetime import datetime
 
 from flask import Flask, Response
-from ui.auth import check_auth, read_auth_block
+from ui.auth import auth_bp, check_auth, csrf_token, read_auth_block, session_secret
 from ui.scheduler import Scheduler
 from ui.routes.dashboard import dashboard_bp
 from ui.routes.config import config_bp
@@ -98,8 +98,20 @@ def create_app(config_path: str) -> Flask:
         static_folder=os.path.join(base_dir, "ui", "static"),
     )
     app.config["CONFIG_PATH"] = config_path
-    # L-01: set SECRET_KEY for session signing (env override or random per-restart)
+    # L-01: placeholder signing key; replaced below by the one kept in the
+    # database (ui.auth.session_secret) once it is open.
     app.secret_key = os.environ.get("FLASK_SECRET_KEY", secrets.token_hex(32))
+    # Sign-in sessions (ui/auth.py). Secure cookies only when asked for, as
+    # most installs are plain http on a home network; set
+    # INSPECTARR_SECURE_COOKIES=1 behind an https proxy.
+    from datetime import timedelta
+    app.config.update(
+        SESSION_COOKIE_NAME="inspectarr_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("INSPECTARR_SECURE_COOKIES", "").lower() in ("1", "true", "yes"),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+    )
     # SEC-8: cap request body size to 1 MB to prevent memory-spike attacks
     app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024
     # L-02: security response headers
@@ -121,6 +133,8 @@ def create_app(config_path: str) -> Flask:
     # May be None if the config/DB was unavailable at startup — routes fall
     # back to a fresh instance in that case.
     app.config["STATE"] = app.config["SCHEDULER"]._state
+    # Kept in the database so a restart does not sign everyone out.
+    app.secret_key = session_secret(app.config["STATE"])
     # Model calibration runs (Settings -> AI). Created here, started by
     # main() -- or by the first request that needs it -- never in tests.
     from core.calibration_runs import CalibrationRunner
@@ -182,8 +196,11 @@ def create_app(config_path: str) -> Flask:
         state = app.config.get("STATE")
         held = state.count_quarantine_held() if state else 0
         tabs, tab_active = active_subnav(request.path)
+        from flask import session
         return {
             "auth_enabled": auth.get("enabled", False),
+            "signed_in_user": session.get("user") if auth.get("enabled") else None,
+            "csrf_token": csrf_token,
             "app_version": __version__,
             "operating_mode": _read_operating_mode(),
             "nav": NAV,
@@ -224,21 +241,11 @@ def create_app(config_path: str) -> Flask:
             return f"{m} min"
         return f"{sec} s"
 
-    @app.route("/logout")
-    def logout():
-        # A template rather than an inline <style> string, so the CSP's
-        # style-src 'self' does not strip it once enforced.
-        from flask import render_template
-        return Response(
-            render_template("logged_out.html"),
-            401,
-            {"WWW-Authenticate": 'Basic realm="Inspectarr"', "Content-Type": "text/html"},
-        )
-
     @app.before_request
     def enforce_auth():
         return check_auth(config_path)
 
+    app.register_blueprint(auth_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(config_bp)
     app.register_blueprint(logs_bp)

@@ -14,6 +14,30 @@
 const Actions = Object.create(null);
 window.Actions = Actions;
 
+/* Signed out while a page was open (the session ended, or the password was
+ * changed somewhere else): the server answers background requests with a
+ * JSON 401 {signed_in: false}. Every fetch on every page goes through here,
+ * so they all send you to the sign-in page -- and back to this page after. */
+(function () {
+  const realFetch = window.fetch.bind(window);
+  let leaving = false;
+  window.fetch = async function (...args) {
+    const res = await realFetch(...args);
+    if (res.status === 401 && !leaving
+        && (res.headers.get("Content-Type") || "").includes("application/json")) {
+      try {
+        const d = await res.clone().json();
+        if (d && d.signed_in === false) {
+          leaving = true;
+          const here = location.pathname + location.search + location.hash;
+          location.href = "/login?next=" + encodeURIComponent(here);
+        }
+      } catch (_) { /* not ours */ }
+    }
+    return res;
+  };
+})();
+
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el) return;
