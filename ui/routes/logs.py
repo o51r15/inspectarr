@@ -1,216 +1,118 @@
+"""
+ui/routes/logs.py -- System -> Events, read from the database (events table).
+
+The event log used to be a JSON Lines file; it is now a table written by
+StateManager.write_log. The download still produces JSON Lines, one event per
+line, so anything that read the old file can read the download.
+"""
 import json
-import os
 import time
-from flask import Blueprint, render_template, current_app, request, jsonify, redirect, url_for, Response, send_file
+from datetime import datetime
+
+from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, url_for
 
 logs_bp = Blueprint("logs", __name__)
 
 PAGE_SIZE = 100
-
-# Maximum bytes to read from end of log file per page request.
-# 4 KB per entry × 200 entries buffer ≈ 800 KB — generous for any page.
-_TAIL_BYTES = 800_000
+LEVELS = ["ALL", "ACTION", "ERROR", "WARNING", "DRY_RUN", "INFO", "DEBUG"]
 
 
-def _read_log_page(log_path: str, page: int, level_filter: str) -> tuple[list, int]:
-    """
-    Read log entries from the JSON Lines file.
-    Returns (entries_for_page, total_matching_count), newest first.
+def _state():
+    """The app's StateManager (shared), or a fresh one on the settings database."""
+    state = current_app.config.get("STATE")
+    if state is not None:
+        return state
+    import os
+    from core.state import StateManager
+    db = current_app.config["CONFIG_PATH"]
+    return StateManager(db_path=db, log_path=os.path.join(os.path.dirname(db), "inspectarr.log.json"),
+                        retention_days=30)
 
-    Optimization: for page 1 with no filter we tail from the end of the file
-    instead of reading/parsing the entire thing.
-    """
-    if not os.path.exists(log_path):
-        return [], 0
 
-    file_size = os.path.getsize(log_path)
-
-    # Fast path: page 1 — tail from end of file
-    if page == 1 and file_size > _TAIL_BYTES:
-        entries = []
-        read_start = max(0, file_size - _TAIL_BYTES)
-        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-            f.seek(read_start)
-            if read_start > 0:
-                f.readline()  # discard partial first line
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = json.loads(line)
-                    if level_filter and level_filter != "ALL":
-                        if entry.get("level") != level_filter:
-                            continue
-                    entries.append(entry)
-                except json.JSONDecodeError:
-                    pass
-        entries.reverse()
-        # We don't know the true total without a full scan; estimate from
-        # the ratio of bytes read vs file size.
-        approx_total = int(len(entries) * (file_size / max(1, _TAIL_BYTES)))
-        return entries[:PAGE_SIZE], max(approx_total, len(entries))
-
-    # Full scan: small files or deeper pages
-    entries = []
-    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-                if level_filter and level_filter != "ALL":
-                    if entry.get("level") != level_filter:
-                        continue
-                entries.append(entry)
-            except json.JSONDecodeError:
-                pass
-
-    entries.reverse()   # newest first
-    total  = len(entries)
-    start  = (page - 1) * PAGE_SIZE
-    end    = start + PAGE_SIZE
-    return entries[start:end], total
+def _level() -> str:
+    level = (request.args.get("level") or "ALL").upper()
+    return level if level in LEVELS else "ALL"
 
 
 @logs_bp.route("/logs")
 @logs_bp.route("/system/events")
 def logs_view():
-    config_path  = current_app.config["CONFIG_PATH"]
-    log_path     = _get_log_path(config_path)
     try:
-        page = int(request.args.get("page", 1))
+        page = max(1, int(request.args.get("page", 1)))
     except (TypeError, ValueError):
         page = 1
-    page         = max(1, page)
-    level_filter = request.args.get("level", "ALL")
-
-    entries, total = _read_log_page(log_path, page, level_filter)
-    total_pages    = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-
+    level_filter = _level()
+    entries, total = _state().read_events(page, level_filter, PAGE_SIZE)
+    total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     return render_template("logs.html",
         entries=entries,
         page=page,
         total_pages=total_pages,
         total=total,
         level_filter=level_filter,
-        levels=["ALL", "ACTION", "ERROR", "DRY_RUN", "INFO", "DEBUG"],
+        levels=LEVELS,
     )
 
 
 @logs_bp.route("/logs/data")
 def logs_data():
     """JSON endpoint polled by auto-refresh."""
-    config_path  = current_app.config["CONFIG_PATH"]
-    log_path     = _get_log_path(config_path)
-    level_filter = request.args.get("level", "ALL")
-    entries, total = _read_log_page(log_path, 1, level_filter)
+    entries, total = _state().read_events(1, _level(), PAGE_SIZE)
     return jsonify({"entries": entries, "total": total})
 
 
 @logs_bp.route("/logs/clear", methods=["POST"])
 def logs_clear():
-    config_path = current_app.config["CONFIG_PATH"]
-    log_path    = _get_log_path(config_path)
-    if os.path.exists(log_path):
-        with open(log_path, "w"):
-            pass
+    _state().clear_events()
     return redirect(url_for("logs.logs_view"))
 
 
 @logs_bp.route("/logs/download")
 def logs_download():
-    """Download the raw JSON Lines log file."""
-    config_path = current_app.config["CONFIG_PATH"]
-    log_path = _get_log_path(config_path)
-    if not os.path.exists(log_path):
-        return "No log file found", 404
-    return send_file(
-        log_path,
-        mimetype="application/json",
-        as_attachment=True,
-        download_name="inspectarr.log.json",
-    )
+    """Every event as JSON Lines (one event per line), oldest first."""
+    state = _state()
+
+    def generate():
+        for data in state.iter_all_events():
+            yield data + "\n"
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return Response(generate(), mimetype="application/json",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="inspectarr-events-{stamp}.jsonl"'})
 
 
 @logs_bp.route("/logs/stream")
 def logs_stream():
-    """SSE endpoint — streams new log entries in real time."""
-    config_path = current_app.config["CONFIG_PATH"]
-    log_path = _get_log_path(config_path)
-    level_filter = request.args.get("level", "ALL")
+    """SSE endpoint -- streams new events as they are recorded."""
+    state = _state()
+    level_filter = _level()
 
     def generate():
         # M-04: cap SSE connection lifetime to prevent DoS from idle connections
-        MAX_IDLE_SECONDS = 1800  # 30 min without activity → close
+        MAX_IDLE_SECONDS = 1800  # 30 min without activity -> close
         idle_seconds = 0
-
-        # Start at end of file
-        if not os.path.exists(log_path):
-            pos = 0
-        else:
-            with open(log_path, "r", encoding="utf-8") as f:
-                f.seek(0, 2)
-                pos = f.tell()
-
+        last_id = state.last_event_id()           # only events from now on
         while idle_seconds < MAX_IDLE_SECONDS:
             try:
-                if not os.path.exists(log_path):
-                    time.sleep(1)
-                    idle_seconds += 1
-                    yield ": heartbeat\n\n"
-                    continue
-                with open(log_path, "r", encoding="utf-8") as f:
-                    f.seek(pos)
-                    new_lines = f.readlines()
-                    pos = f.tell()
-                for line in new_lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                        if level_filter != "ALL" and entry.get("level") != level_filter:
-                            continue
-                        yield f"data: {json.dumps(entry)}\n\n"
-                    except json.JSONDecodeError:
-                        pass
-                if not new_lines:
-                    time.sleep(1)
-                    idle_seconds += 1
-                    yield ": heartbeat\n\n"
+                new = state.events_after(last_id, level_filter)
+                for event_id, entry in new:
+                    last_id = event_id
+                    yield f"data: {json.dumps(entry)}\n\n"
+                if new:
+                    idle_seconds = 0
                 else:
-                    idle_seconds = 0  # reset on activity
+                    time.sleep(1)
+                    idle_seconds += 1
+                    yield ": heartbeat\n\n"
             except GeneratorExit:
                 return
             except Exception:
                 time.sleep(2)
                 idle_seconds += 2
                 yield ": heartbeat\n\n"
-        # Connection timed out — client JS can reconnect automatically
+        # Connection timed out -- client JS can reconnect automatically
         yield "event: timeout\ndata: {}\n\n"
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
-def _get_log_path(config_path: str) -> str:
-    """
-    Resolve the log file path from config.
-    M-02: realpath guard — if the configured path escapes the project
-    directory, fall back to the default to prevent path traversal.
-    """
-    import os
-    default = "./data/inspectarr.log.json"
-    try:
-        from core.config import load_config
-        config = load_config(config_path)
-        path = config.logging.log_file
-        base = os.path.realpath(os.path.dirname(os.path.abspath(config_path)))
-        real = os.path.realpath(path)
-        if not real.startswith(base + os.sep):
-            return default
-        return path
-    except Exception:
-        return default

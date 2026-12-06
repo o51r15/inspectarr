@@ -22,6 +22,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   backup) and include a readable `settings.yaml`.
 - YAML comments are not kept: the text editor shows the settings themselves.
 
+### Changed - The event log lives in the database
+
+- **System → Events reads from the database** (an `events` table) instead of
+  `inspectarr.log.json`. On first start the old file is copied in once (the
+  events inside your retention period) and left as it was.
+- **Export** still downloads JSON Lines, one event per line, oldest first.
+- The live view, `/api/logs` and the daily or weekly summary read the same
+  table; old events are removed after the retention period like the rest of
+  the history.
+- The Events filter gains **Warning**, which existing installs log but could
+  not filter for.
+- The "Log file" setting is gone; System → Status shows how many events are
+  kept.
+
 ### Added - Earlier versions, download and upload
 
 - **Settings → System → Earlier versions** lists every saved version: when,

@@ -40,14 +40,12 @@ def system_status():
     # Storage — DB + log sizes, disk usage on the data volume
     storage = {}
     try:
-        from core.config import load_config
-        cfg = load_config(config_path)
-        db_path  = cfg.state.db_file
-        log_path = cfg.logging.log_file
-        storage["db_path"]  = db_path
-        storage["log_path"] = log_path
-        storage["db_size"]  = _fmt_bytes(os.path.getsize(db_path))  if os.path.exists(db_path)  else "—"
-        storage["log_size"] = _fmt_bytes(os.path.getsize(log_path)) if os.path.exists(log_path) else "—"
+        # Settings, history and the event log all live in the database.
+        db_path = os.path.abspath(config_path)
+        storage["db_path"] = db_path
+        storage["db_size"] = _fmt_bytes(os.path.getsize(db_path)) if os.path.exists(db_path) else "—"
+        state = current_app.config.get("STATE")
+        storage["log_size"] = f"{state.count_events():,} events" if state else "—"
         # Disk usage on the directory holding the DB (the data volume)
         data_dir = os.path.dirname(os.path.abspath(db_path)) or "."
         usage = shutil.disk_usage(data_dir)

@@ -80,21 +80,14 @@
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label for="retention_days">Keep history for (days)</label>
+              <label for="retention_days">Keep events and history for (days)</label>
               <input type="number" name="retention_days" id="retention_days" min="1"
                      value="{{ lg.get('retention_days', 30) }}">
             </div>
           </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label for="log_file">Log file</label>
-              <input type="text" name="log_file" id="log_file" class="mono"
-                     value="{{ lg.get('log_file', './data/inspectarr.log.json') }}">
-              <span class="hint">Relative to Inspectarr's folder. Change it only if you are moving the file yourself.</span>
-            </div>
-          </div>
-          <p class="hint m-0">Settings and history are kept in the database, <code>{{ data_db_path }}</code>.
-            Its folder is set when Inspectarr starts (<code>INSPECTARR_DATA_DIR</code>), not here.</p>
+          <p class="hint m-0">Settings, history, scores and the event log are kept in the database,
+            <code>{{ data_db_path }}</code>. Its folder is set when Inspectarr starts
+            (<code>INSPECTARR_DATA_DIR</code>), not here.</p>
         </div>
 
         <div class="form-section" data-level="advanced">

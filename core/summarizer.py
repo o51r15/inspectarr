@@ -66,7 +66,7 @@ class LogSummarizer:
             errors = sum(1 for r in recent if r.get("error"))
 
             # Read recent log entries for richer context
-            log_entries = self._read_recent_log(cutoff)
+            log_entries = self._read_recent_log(cutoff, state)
 
             data = {
                 "window": f"Last {window_hours}h",
@@ -98,28 +98,13 @@ class LogSummarizer:
             log.warning("Summary generation failed: %s", exc)
             return False
 
-    def _read_recent_log(self, cutoff_iso: str) -> list[dict]:
-        """Read log entries newer than cutoff from the JSON Lines log."""
-        import os
-        log_path = self.cfg.logging.log_file
-        if not os.path.exists(log_path):
-            return []
-        entries = []
+    def _read_recent_log(self, cutoff_iso: str, state) -> list[dict]:
+        """Events at or after the cutoff, from the event log in the database."""
         try:
-            with open(log_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entry = json.loads(line)
-                        if entry.get("timestamp", "") >= cutoff_iso:
-                            entries.append(entry)
-                    except json.JSONDecodeError:
-                        continue
+            return state.events_since(cutoff_iso)
         except Exception as exc:
-            log.warning("Failed to read log entries for summary: %s", exc)
-        return entries
+            log.warning("Failed to read events for summary: %s", exc)
+            return []
 
     def _plain_summary(self, data: dict) -> str:
         lines = [

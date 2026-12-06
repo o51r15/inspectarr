@@ -194,7 +194,6 @@ FIELDS: list[Field] = [
     F("auth_enabled", ("web", "auth", "enabled"), "bool"),
     F("auth_username", ("web", "auth", "username"), "str"),
     F("auth_password", ("web", "auth", "password"), "password"),
-    F("log_file", ("logging", "log_file"), "str"),
     F("retention_days", ("logging", "retention_days"), "int", label="Log retention (days)", lo=1),
     F("log_level", ("logging", "level"), "str"),
     # state.db_file is no longer a setting: the database holds the settings,

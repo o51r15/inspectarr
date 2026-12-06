@@ -5,8 +5,12 @@ GET  /api/status  — scheduler state, last run, config summary
 POST /api/scan    — trigger a manual scan
 GET  /api/logs    — recent log entries with optional level filter
 """
+import logging
+
 from flask import Blueprint, current_app, request, jsonify
 from ui.routes._utils import safe_error
+
+log = logging.getLogger("inspectarr")
 
 api_bp = Blueprint("api", __name__)
 
@@ -74,40 +78,21 @@ def api_logs():
       level  — filter by log level (DEBUG, INFO, WARNING, ERROR)
       limit  — max entries to return (default 100, max 500)
     """
-    import json as _json
-    import os
-
-    config_path = current_app.config["CONFIG_PATH"]
     try:
-        from core.config import load_config
-        cfg = load_config(config_path)
-        log_path = cfg.logging.log_file
-
-        level_filter = request.args.get("level", "").upper()
-        limit = min(int(request.args.get("limit", 100)), 500)
-
-        if not os.path.exists(log_path):
-            return jsonify({"ok": True, "entries": [], "total": 0})
-
-        entries = []
-        with open(log_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    entry = _json.loads(line)
-                except _json.JSONDecodeError:
-                    continue
-                if level_filter and entry.get("level", "").upper() != level_filter:
-                    continue
-                entries.append(entry)
-
-        # Return the most recent entries
-        entries = entries[-limit:]
+        limit = max(1, min(int(request.args.get("limit", 100)), 500))
+    except (TypeError, ValueError):
+        limit = 100
+    level_filter = request.args.get("level", "").upper() or None
+    state = current_app.config.get("STATE")
+    if state is None:
+        return jsonify({"ok": False, "message": "The database is not available."}), 503
+    try:
+        # The most recent `limit` events, oldest first (as the file read gave).
+        entries = state.events_since("", level_filter, limit=limit)
         return jsonify({"ok": True, "entries": entries, "total": len(entries)})
-    except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+    except Exception:
+        log.exception("Reading events for /api/logs failed")
+        return jsonify({"ok": False, "message": "Could not read the event log."}), 500
 
 
 @api_bp.route("/api/health", methods=["GET"])
