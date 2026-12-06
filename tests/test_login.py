@@ -79,10 +79,21 @@ def test_cross_origin_post_is_refused(app, auth_on):
 
 
 def test_next_only_goes_to_this_site(app, auth_on):
-    for bad in ("//evil.example/x", "http://evil.example", "/\\evil.example", "evil"):
+    for bad in ("//evil.example/x", "http://evil.example", "evil", "/\t/evil.example",
+                "/\n/evil.example", "/ /evil.example", "\\\\evil.example",
+                "javascript:alert(1)"):
         c = app.test_client()
         resp = sign_in(c, next_url=bad)
-        assert resp.headers["Location"] == "/", bad
+        assert resp.headers["Location"] == "/", repr(bad)
+
+
+def test_backslash_tricks_stay_on_this_site():
+    from urllib.parse import urlparse
+    from ui.auth import _safe_next
+    for raw in ("/\\evil.example", "/\\/evil.example", "\\/evil.example"):
+        out = _safe_next(raw)
+        assert out.startswith("/") and not out.startswith("//"), repr(raw)
+        assert not urlparse(out).netloc, repr(raw)
 
 
 def test_pause_after_repeated_wrong_passwords(app, auth_on):

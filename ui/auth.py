@@ -78,9 +78,14 @@ def _auth_settings(config_path: str) -> dict:
 
 
 def _fingerprint(auth: dict) -> str:
-    """Changes whenever the username or password does, ending old sessions."""
+    """Changes whenever the username or password does, ending old sessions.
+
+    The session cookie is signed but readable, so this is keyed with the
+    server's secret: the cookie cannot be used to test password guesses
+    offline (which matters for a legacy plaintext password)."""
     material = f"{auth.get('username', '')}\0{auth.get('password', '')}".encode("utf-8")
-    return hashlib.sha256(material).hexdigest()[:24]
+    secret = str(current_app.secret_key or "").encode("utf-8")
+    return hmac.new(secret, material, hashlib.sha256).hexdigest()[:24]
 
 
 def _signed_in(auth: dict) -> bool:
@@ -162,10 +167,20 @@ def _wants_page() -> bool:
 
 
 def _safe_next(target: str | None) -> str:
-    """Only paths on this site: no scheme, no host, no //evil.example."""
-    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+    """Only paths on this site: no scheme, no host, no //evil.example.
+
+    Browsers treat a backslash like a slash and silently drop tabs and
+    newlines, so "/\\evil" and "/<tab>/evil" would both become //evil."""
+    if not target:
         return "/"
-    return target
+    target = target.replace("\\", "")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return "/"
+    parts = urlparse(target)
+    if (not parts.scheme and not parts.netloc
+            and target.startswith("/") and not target.startswith("//")):
+        return target
+    return "/"
 
 
 def check_auth(config_path: str):
