@@ -19,7 +19,7 @@
             </div>
             <div class="form-group">
               <label for="auth_password">Password</label>
-              <input type="password" name="auth_password" id="auth_password" autocomplete="new-password"
+              <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="auth_password" id="auth_password"
                      value="{{ auth.get('password', '') }}">
               <span class="hint">Leave it as it is to keep your current password.</span>
             </div>

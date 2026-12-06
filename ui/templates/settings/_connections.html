@@ -62,7 +62,7 @@
               </div>
               <div class="form-group">
                 <label for="qbit_password">Password</label>
-                <input type="password" name="qbit_password" id="qbit_password" value="{{ qb.get('password','') }}" autocomplete="new-password">
+                <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="qbit_password" id="qbit_password" value="{{ qb.get('password','') }}">
               </div>
             </div>
             {% endcall %}
@@ -83,7 +83,7 @@
               </div>
               <div class="form-group">
                 <label for="transmission_password">Password</label>
-                <input type="password" name="transmission_password" id="transmission_password" value="{{ tr.get('password','') }}" autocomplete="new-password">
+                <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="transmission_password" id="transmission_password" value="{{ tr.get('password','') }}">
               </div>
             </div>
             {% endcall %}
@@ -99,7 +99,7 @@
             {% call creds("Password", dl.get('password')) %}
             <div class="form-group">
               <label for="deluge_password">Password</label>
-              <input type="password" name="deluge_password" id="deluge_password" value="{{ dl.get('password','') }}" autocomplete="new-password">
+              <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="deluge_password" id="deluge_password" value="{{ dl.get('password','') }}">
             </div>
             {% endcall %}
             {{ test_row("deluge") }}
@@ -129,7 +129,7 @@
             {% call creds("API key", a.get('api_key')) %}
             <div class="form-group">
               <label for="{{ app }}_api_key">API key</label>
-              <input type="password" name="{{ app }}_api_key" id="{{ app }}_api_key" value="{{ a.get('api_key','') }}" autocomplete="off">
+              <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="{{ app }}_api_key" id="{{ app }}_api_key" value="{{ a.get('api_key','') }}">
               <div class="hint">In {{ title }}: Settings → General → Security → API Key.</div>
             </div>
             {% endcall %}
@@ -164,7 +164,7 @@
             {% call creds("API key", pr.get('api_key')) %}
             <div class="form-group">
               <label for="prowlarr_api_key">API key</label>
-              <input type="password" name="prowlarr_api_key" id="prowlarr_api_key" value="{{ pr.get('api_key','') }}" autocomplete="off">
+              <input type="password" autocomplete="off" readonly data-secret data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" name="prowlarr_api_key" id="prowlarr_api_key" value="{{ pr.get('api_key','') }}">
               <div class="hint">In Prowlarr: Settings → General → Security → API Key.</div>
             </div>
             {% endcall %}
