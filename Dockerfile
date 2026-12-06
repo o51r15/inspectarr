@@ -20,7 +20,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# data/ holds inspectarr.db and inspectarr.log.json — mount this as a volume
+# data/ holds inspectarr.db (settings, history, scores), the event log and
+# backups — mount this as a volume. Nothing else needs mounting.
 VOLUME ["/app/data"]
 
 # M-09: restrict chown to /app/data only — source code stays root-owned

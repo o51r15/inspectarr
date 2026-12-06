@@ -13,8 +13,11 @@ services:
     ports:
       - "8585:8585"
     volumes:
+      # Everything Inspectarr keeps -- settings, history, scores, backups --
+      # is in this folder (data/inspectarr.db). Upgrading from a version that
+      # used config.yaml? Mount it once at /app/config.yaml; it is imported on
+      # first start and can be removed afterwards.
       - ./data:/app/data
-      - ./config.yaml:/app/config.yaml
       # Read-only so inspectarr can CONFIRM a payload is gone after a
       # delete. It never writes here; qBittorrent owns this tree.
       - /mnt/otherpool/downloads:/downloads:ro

@@ -233,7 +233,11 @@
   // default values) doesn't false-trigger the "unsaved changes" warning.
   const savebar = document.getElementById('savebar');
   let armed = false;
-  function markDirty() { if (armed) savebar.classList.add('dirty'); }
+  function markDirty(e) {
+    // Controls that act straight away (the settings upload) are not edits.
+    if (e && e.target && e.target.closest && e.target.closest('[data-not-a-setting]')) return;
+    if (armed) savebar.classList.add('dirty');
+  }
   document.getElementById('config-form').addEventListener('input', markDirty);
   document.getElementById('config-form').addEventListener('change', markDirty);
   // Clear dirty flag on submit so the warning doesn't fire during navigation
@@ -642,11 +646,98 @@
     });
   }
 
-  // Load backups when pane is first shown
+  // ---- Earlier versions, download and upload ----
+  function setStatus(id, message, ok) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = message || '';
+    el.style.color = ok === undefined ? '' : (ok ? 'var(--success)' : 'var(--error)');
+  }
+
+  function whenSaved(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
+  }
+
+  function loadVersions() {
+    const tbody = document.getElementById('versions-body');
+    if (!tbody) return;
+    fetch('/config/settings/versions')
+      .then(r => r.json())
+      .then(d => {
+        if (!d.ok || !d.versions.length) {
+          tbody.innerHTML = '<tr><td colspan="4" class="hint text-center">'
+            + esc(d.message || 'No saved versions yet') + '</td></tr>';
+          return;
+        }
+        tbody.innerHTML = d.versions.map(v => {
+          const what = v.first ? '<span class="hint">The first saved version</span>'
+            : (v.changed.length
+                ? v.changed.map(p => `<code>${esc(p)}</code>`).join(', ')
+                  + (v.more ? ` <span class="hint">and ${v.more} more</span>` : '')
+                : '<span class="hint">Nothing</span>');
+          const action = v.current
+            ? '<span class="badge">Current</span>'
+            : `<button type="button" class="btn btn-ghost btn-sm" data-action="restore-version"
+                 data-id="${v.id}">Restore</button>`;
+          return `<tr>
+            <td class="nowrap">${esc(whenSaved(v.saved_at))}<div class="hint text-xs">Version ${v.id}</div></td>
+            <td>${esc(v.source)}</td>
+            <td class="text-xs">${what}</td>
+            <td class="text-right nowrap">${action}</td>
+          </tr>`;
+        }).join('');
+      })
+      .catch(() => setStatus('versions-status', 'Could not load the saved versions.', false));
+  }
+
+  function restoreVersion(id) {
+    if (!confirm('Restore version ' + id + '? Your current settings are kept as a version too, '
+                 + 'so you can switch back.')) return;
+    setStatus('versions-status', 'Restoring…');
+    fetch('/config/settings/restore', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: id}),
+    })
+      .then(r => r.json())
+      .then(d => {
+        setStatus('versions-status', d.message, d.ok);
+        if (d.ok) reloadSoon();
+      })
+      .catch(() => setStatus('versions-status', 'Request failed', false));
+  }
+
+  function uploadSettings() {
+    const input = document.getElementById('settings-upload');
+    if (!input || !input.files.length) return;
+    const file = input.files[0];
+    input.value = '';
+    if (!confirm('Replace every setting with "' + file.name + '"? Your current settings are kept '
+                 + 'under Earlier versions.')) return;
+    const body = new FormData();
+    body.append('file', file);
+    setStatus('settings-file-status', 'Uploading…');
+    fetch('/config/settings/import', {method: 'POST', body: body})
+      .then(r => r.json())
+      .then(d => {
+        setStatus('settings-file-status', d.message, d.ok);
+        if (d.ok) reloadSoon();
+      })
+      .catch(() => setStatus('settings-file-status', 'Upload failed', false));
+  }
+
+  // The form on the page still shows the old values: reload to show the new
+  // ones, without the "unsaved changes" prompt (nothing typed is lost here).
+  function reloadSoon() {
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
+    setTimeout(() => { window.location.href = '/config#system'; window.location.reload(); }, 1200);
+  }
+
+  // Load backups and versions when the System pane is shown
   const origShowPane = showPane;
   showPane = function(pane) {
     origShowPane(pane);
-    if (resolvePane(pane) === 'system') loadBackups();
+    if (resolvePane(pane) === 'system') { loadBackups(); loadVersions(); }
     if (pane === 'ai') {
       loadOllamaModels(); loadSystemPrompt(); loadBatchCalibration();
     }
@@ -1019,7 +1110,7 @@
   }
 
   // Re-fire deferred hooks for the initial pane (wrapper + functions defined above)
-  if (_initialPane === 'system') loadBackups();
+  if (_initialPane === 'system') { loadBackups(); loadVersions(); }
   if (_initialPane === 'ai') {
     loadOllamaModels(); loadSystemPrompt(); loadBatchCalibration();
   }

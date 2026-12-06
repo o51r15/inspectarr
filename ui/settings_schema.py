@@ -197,7 +197,8 @@ FIELDS: list[Field] = [
     F("log_file", ("logging", "log_file"), "str"),
     F("retention_days", ("logging", "retention_days"), "int", label="Log retention (days)", lo=1),
     F("log_level", ("logging", "level"), "str"),
-    F("db_file", ("state", "db_file"), "str"),
+    # state.db_file is no longer a setting: the database holds the settings,
+    # so its location comes from INSPECTARR_DATA_DIR / INSPECTARR_DB.
 ]
 del F
 

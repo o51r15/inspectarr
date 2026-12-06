@@ -1,11 +1,16 @@
-"""Regression tests for the Phase 0 quick fixes and the example config."""
+"""Regression tests for the Phase 0 quick fixes and the old example config.
+
+The example config no longer ships (settings live in the database); it is
+kept as a test fixture because it is exactly what an upgrading install
+imports on first start.
+"""
 import os
 
 import yaml
 
 from tests.conftest import ROOT, read_config, write_config
 
-EXAMPLE = os.path.join(ROOT, "config.example.yaml")
+EXAMPLE = os.path.join(ROOT, "tests", "fixtures", "config.example.yaml")
 
 
 class _NoDuplicateKeys(yaml.SafeLoader):

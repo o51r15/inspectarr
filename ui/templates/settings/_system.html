@@ -33,9 +33,10 @@
             <button type="button" class="btn btn-primary btn-sm" data-action="call" data-fn="createBackup">Back up now</button>
           </div>
           <p class="hint mb-16">
-            A backup is one zip file holding your settings (<code>config.yaml</code>) and your history
-            (<code>inspectarr.db</code>). They are kept in <code>data/backups/</code>; download one to keep
-            a copy somewhere else.
+            A backup is one zip file holding everything Inspectarr keeps (<code>inspectarr.db</code>:
+            your settings, history and scores) plus a readable copy of your settings
+            (<code>settings.yaml</code>). They are kept in <code>data/backups/</code>; download one to
+            keep a copy somewhere else.
           </p>
           <div id="backup-status" class="hint mb-16" role="status"></div>
           <table class="table" id="backups-table">
@@ -89,19 +90,40 @@
               <label for="log_file">Log file</label>
               <input type="text" name="log_file" id="log_file" class="mono"
                      value="{{ lg.get('log_file', './data/inspectarr.log.json') }}">
-            </div>
-            <div class="form-group">
-              <label for="db_file">Database file</label>
-              <input type="text" name="db_file" id="db_file" class="mono"
-                     value="{{ cfg.get('state', {}).get('db_file', './data/inspectarr.db') }}">
+              <span class="hint">Relative to Inspectarr's folder. Change it only if you are moving the file yourself.</span>
             </div>
           </div>
-          <p class="hint m-0">Paths are relative to Inspectarr's folder. Change them only if you are moving the files yourself.</p>
+          <p class="hint m-0">Settings and history are kept in the database, <code>{{ data_db_path }}</code>.
+            Its folder is set when Inspectarr starts (<code>INSPECTARR_DATA_DIR</code>), not here.</p>
         </div>
 
         <div class="form-section" data-level="advanced">
-          <div class="form-section-title">Config file</div>
-          <p class="hint mb-12">Every setting lives in <code>config.yaml</code>. You can edit it directly; comments are kept.</p>
-          <button type="button" class="btn btn-ghost btn-sm" data-action="call" data-fn="openConfigFile">Edit the config file</button>
+          <div class="form-section-title">All settings as text</div>
+          <p class="hint mb-12">Every setting in one place, for the few that have no box on these pages
+            (such as <code>remediation.severity_overrides</code>). Download a copy, or upload one to
+            replace your settings; passwords and keys show as <code>••••••••</code> and are kept.</p>
+          <div class="flex gap-8 flex-wrap items-center">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="call" data-fn="openConfigFile">Edit all settings as text</button>
+            <a class="btn btn-ghost btn-sm" href="/config/settings/export">Download settings</a>
+            <label class="btn btn-ghost btn-sm mb-0" for="settings-upload">Upload settings…</label>
+            <input type="file" id="settings-upload" accept=".yaml,.yml,text/yaml" class="sr-only"
+                   data-not-a-setting data-on-change="uploadSettings">
+          </div>
+          <div id="settings-file-status" class="hint mt-8" role="status"></div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Earlier versions</div>
+          <p class="hint mb-12">Every time settings are saved, the version before is kept (the newest 200).
+            Restoring one makes it current again; it is saved as a new version, so a restore can be undone too.</p>
+          <div id="versions-status" class="hint mb-8" role="status"></div>
+          <table class="table" id="versions-table">
+            <thead>
+              <tr><th>Saved</th><th>By</th><th>What changed</th><th class="w-140"><span class="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody id="versions-body">
+              <tr><td colspan="4" class="hint text-center">Loading…</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
