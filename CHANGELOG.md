@@ -22,6 +22,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   backup) and include a readable `settings.yaml`.
 - YAML comments are not kept: the text editor shows the settings themselves.
 
+### Added - Earlier versions, download and upload
+
+- **Settings → System → Earlier versions** lists every saved version: when,
+  what saved it, and which settings changed (names only, never values).
+  **Restore** makes one current again as a new version, so it can be undone.
+  A version that would not load is refused.
+- **All settings as text** (the old "Edit the config file") edits the
+  settings in the database, and gains **Download settings** (passwords and
+  keys masked) and **Upload settings** (masked values keep their current
+  values; the file is checked before anything changes).
+
+### Removed
+
+- **The `config.yaml` mount.** Docker needs only the data folder. To upgrade,
+  keep the old mount for one start (or set `INSPECTARR_CONFIG`) so the file
+  is imported, then remove it.
+- `config.example.yaml`: a fresh install starts from the defaults and is set
+  up in Settings.
+- The "Database file" setting: the database location comes from
+  `INSPECTARR_DATA_DIR`.
+
+### Fixed
+
+- Backups are written to `data/backups` again (stage one would have put them
+  in `data/data/backups`), and a failed backup shows a plain message instead
+  of the error text.
+- A fresh install whose settings are not complete yet still opens its
+  database, so the pages work while you fill in Connections.
+
 ### Fixed - A browser could overwrite every saved key
 
 - **A password manager could fill its saved password into every password box

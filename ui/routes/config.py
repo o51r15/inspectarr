@@ -70,6 +70,7 @@ def _file_text(config_path: str) -> str:
 def _render_settings(config_path: str, **extra):
     """The only way Settings is rendered, so no path can show a raw secret."""
     extra.setdefault("raw_yaml", _file_text(config_path))
+    extra.setdefault("data_db_path", os.path.abspath(config_path))
     return render_template("config.html",
                            cfg=settings_schema.masked_copy(_load_raw(config_path)), **extra)
 
@@ -199,6 +200,119 @@ def config_save():
         return _reject(f"config invalid — {err}")
     config_store.save_document(config_path, doc, "Settings page")
     return redirect(url_for("config.config_view") + "?toast=Configuration+saved&level=success")
+
+
+# --- Earlier versions, download and upload (settings live in the database) ---
+
+_SOURCE_LABELS = {
+    "Settings page": "Settings page",
+    "settings text editor": "Settings as text",
+    "Notifications": "Notifications",
+    "first start": "First start",
+    "login password upgrade": "Login password upgrade",
+    "uploaded settings file": "Uploaded settings file",
+}
+
+
+def _describe_source(source: str) -> str:
+    if source in _SOURCE_LABELS:
+        return _SOURCE_LABELS[source]
+    if source.startswith("imported from"):
+        return "Imported from " + source[len("imported from "):]
+    if source.startswith("restore of version"):
+        return "Restored " + source[len("restore of "):]
+    if source.startswith("update:"):
+        return "Inspectarr update (" + source[len("update:"):].strip() + ")"
+    return source or "Unknown"
+
+
+@config_bp.route("/config/settings/versions", methods=["GET"])
+def settings_versions():
+    """Saved versions of the settings, newest first, for Settings -> System."""
+    from core import settings_store
+    from core.paths import is_settings_db
+    config_path = current_app.config["CONFIG_PATH"]
+    if not is_settings_db(config_path):
+        return jsonify({"ok": False, "message": "Settings are not kept in the database."})
+    rows = settings_store.history(config_path, limit=50)
+    out = []
+    for i, r in enumerate(rows):
+        changed = r["changed"]
+        out.append({
+            "id": r["id"], "saved_at": r["saved_at"], "source": _describe_source(r["source"]),
+            "current": i == 0,
+            "changed": (changed or [])[:6], "more": max(0, len(changed or []) - 6),
+            "first": changed is None,
+        })
+    return jsonify({"ok": True, "versions": out})
+
+
+@config_bp.route("/config/settings/restore", methods=["POST"])
+def settings_restore():
+    """Make an earlier version current. It becomes a new version, so the
+    restore can itself be undone."""
+    from core import settings_store
+    config_path = current_app.config["CONFIG_PATH"]
+    data = request.get_json(silent=True) or {}
+    try:
+        rev_id = int(data.get("id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "message": "Choose a version to restore."}), 400
+    old = settings_store.get(config_path, rev_id)
+    if old is None:
+        return jsonify({"ok": False, "message": f"Version {rev_id} is no longer kept."}), 404
+    err = _validation_error(old)
+    if err:
+        return jsonify({"ok": False, "message": f"Version {rev_id} would not load, so it was not "
+                                                f"restored: {err}"}), 400
+    new_id = settings_store.restore(config_path, rev_id)
+    return jsonify({"ok": True, "message": f"Restored version {rev_id} (saved as version {new_id}).",
+                    "id": new_id})
+
+
+@config_bp.route("/config/settings/export", methods=["GET"])
+def settings_export():
+    """Every setting as a YAML file, passwords and keys masked."""
+    from flask import Response
+    config_path = current_app.config["CONFIG_PATH"]
+    doc = config_store.load_document(config_path)
+    settings_schema.mask_secrets(doc.data)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    header = ("# Inspectarr settings, downloaded " + datetime.now().strftime("%Y-%m-%d %H:%M") + ".\n"
+              "# Passwords and keys show as ••••••••. Uploading this file to the same\n"
+              "# Inspectarr keeps them; on another install, type them in afterwards.\n")
+    return Response(header + config_store.dump_text(doc), mimetype="application/x-yaml",
+                    headers={"Content-Disposition":
+                             f'attachment; filename="inspectarr-settings-{stamp}.yaml"'})
+
+
+@config_bp.route("/config/settings/import", methods=["POST"])
+def settings_import():
+    """Replace every setting with an uploaded YAML file (checked first)."""
+    config_path = current_app.config["CONFIG_PATH"]
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return jsonify({"ok": False, "message": "Choose a settings file to upload."}), 400
+    try:
+        text = upload.read().decode("utf-8")
+    except UnicodeDecodeError:
+        return jsonify({"ok": False, "message": "That file is not a text settings file."}), 400
+    try:
+        doc = config_store.parse_text(text)
+    except Exception:
+        return jsonify({"ok": False, "message": "That file is not valid YAML."}), 400
+    if not isinstance(doc.data, dict) or not doc.data:
+        return jsonify({"ok": False, "message": "That file holds no settings."}), 400
+    try:
+        settings_schema.restore_secrets(doc.data, _load_raw(config_path))
+    except settings_schema.FieldError as e:
+        return jsonify({"ok": False, "message": f"Not saved: {e}"}), 400
+    err = _validation_error(config_store.to_plain(doc.data))
+    if err:
+        return jsonify({"ok": False, "message": f"Not saved, the settings would not load: {err}"}), 400
+    config_store.save_document(config_path, doc, "uploaded settings file")
+    return jsonify({"ok": True, "message": "Settings replaced with the uploaded file. "
+                                           "The previous version is under Earlier versions."})
 
 
 @config_bp.route("/config/test/qbit", methods=["POST"])
@@ -1409,10 +1523,17 @@ def test_prowlarr():
 # ---------------------------------------------------------------------------
 
 def _backup_dir() -> str:
-    """Return (and create) the backups directory next to the config file."""
+    """Return (and create) data/backups.
+
+    With settings in the database the settings location IS data/inspectarr.db,
+    so backups sit beside it; for an old config.yaml beside the app they were
+    in data/backups next to it. Both are the same folder.
+    """
+    from core.paths import is_settings_db
     config_path = current_app.config["CONFIG_PATH"]
     base = os.path.dirname(os.path.abspath(config_path))
-    backup_path = os.path.join(base, "data", "backups")
+    backup_path = (os.path.join(base, "backups") if is_settings_db(config_path)
+                   else os.path.join(base, "data", "backups"))
     os.makedirs(backup_path, exist_ok=True)
     return backup_path
 
@@ -1482,8 +1603,13 @@ def backups_create():
                                 config_store.dump_text(config_store.load_document(config_path)))
             size = _human_size(os.path.getsize(zip_path))
             return jsonify({"ok": True, "message": f"Backup created: {zip_name} ({size})"})
-        except Exception as exc:
-            return jsonify({"ok": False, "message": safe_error(exc)})
+        except Exception:
+            # The details go to the log, not the browser (CodeQL: information
+            # exposure through an exception).
+            log.exception("Backup failed")
+            return jsonify({"ok": False,
+                            "message": "The backup could not be made. The details are in "
+                                       "Inspectarr's server log (docker logs inspectarr)."})
 
     raw = _load_raw(config_path)
     db_file = raw.get("state", {}).get("db_file", "./data/inspectarr.db")

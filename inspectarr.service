@@ -9,7 +9,9 @@ User=inspectarr
 Group=inspectarr
 WorkingDirectory=/opt/inspectarr
 ExecStart=/opt/inspectarr/venv/bin/python web.py
-Environment=INSPECTARR_CONFIG=/opt/inspectarr/config.yaml
+# Settings, history and scores live in data/inspectarr.db. An old config.yaml
+# beside web.py is imported on first start.
+Environment=INSPECTARR_DATA_DIR=/opt/inspectarr/data
 Restart=on-failure
 RestartSec=10
 StandardOutput=journal

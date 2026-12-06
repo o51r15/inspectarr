@@ -130,9 +130,9 @@ class Scheduler:
         persistence. Returns None on any failure — persistence is best-effort
         and must never prevent the scheduler from starting.
         """
+        from core.state import StateManager
         try:
             from core.config import load_config
-            from core.state import StateManager
             config = load_config(self.config_path)
             return StateManager(
                 db_path=config.state.db_file,
@@ -140,7 +140,28 @@ class Scheduler:
                 retention_days=config.logging.retention_days,
             )
         except Exception:
-            return None
+            pass
+        # Settings that do not load yet (a fresh install before Connections
+        # is filled in) must not leave the app without its database: when the
+        # settings live in the database, that file IS the database.
+        try:
+            import os
+            from core.paths import is_settings_db
+            if is_settings_db(self.config_path):
+                raw = {}
+                try:
+                    from core.config import load_raw_config
+                    raw = load_raw_config(self.config_path) or {}
+                except Exception:
+                    pass
+                lg = raw.get("logging") or {}
+                log_path = lg.get("log_file") or os.path.join(
+                    os.path.dirname(os.path.abspath(self.config_path)), "inspectarr.log.json")
+                return StateManager(db_path=os.path.abspath(self.config_path), log_path=log_path,
+                                    retention_days=int(lg.get("retention_days") or 30))
+        except Exception:
+            pass
+        return None
 
     def _loop(self):
         first = True

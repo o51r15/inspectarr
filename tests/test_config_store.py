@@ -43,7 +43,7 @@ def test_pyyaml_layout_round_trips_unchanged():
 
 
 def test_example_config_round_trips_to_same_values():
-    path = os.path.join(REPO, "config.example.yaml")
+    path = os.path.join(REPO, "tests", "fixtures", "config.example.yaml")
     text = open(path, encoding="utf-8").read()
     out = dump_text(parse_text(text))
     assert yaml.safe_load(out) == yaml.safe_load(text)

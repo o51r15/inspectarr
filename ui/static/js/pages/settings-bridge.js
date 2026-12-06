@@ -18,6 +18,7 @@
     "testProwlarr", "resetScoringDefaults", "syncAiEnabled", "testOllama", "pullModel",
     "loadOllamaModels", "onBatchInput",
     "onBatchCommit", "createBackup", "deleteBackup",
+    "loadVersions", "restoreVersion", "uploadSettings",
   ]);
 
   function call(name, args) {
@@ -44,6 +45,7 @@
   }
 
   Actions["delete-backup"] = (el) => call("deleteBackup", [el.dataset.name]);
+  Actions["restore-version"] = (el) => call("restoreVersion", [Number(el.dataset.id)]);
   Actions["show-ollama-update"] = () => { const i = document.getElementById("ollama-update-info"); if (i) i.style.display = "block"; };
   Actions["hide-ollama-update"] = () => { const i = document.getElementById("ollama-update-info"); if (i) i.style.display = "none"; };
 
