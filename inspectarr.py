@@ -8,7 +8,7 @@ logs all actions to JSON Lines, and notifies via Apprise (Pushover, Telegram, Di
 
 Usage:
   python inspectarr.py                     # single scan run (default)
-  python inspectarr.py --config /path      # alternate config file
+  python inspectarr.py --config /path      # import an old config.yaml on first start
   python inspectarr.py --dry-run           # flag matches, take no action
   python inspectarr.py --test              # test every configured connection and exit
 
@@ -24,8 +24,8 @@ def parse_args() -> argparse.Namespace:
         description="inspectarr — torrent watchdog for *arr ecosystems",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--config",    default="config.yaml",
-                   help="Path to config file (default: config.yaml)")
+    p.add_argument("--config",    default=None,
+                   help="An old config.yaml to import into the database on first start")
     p.add_argument("--dry-run",   action="store_true",
                    help="Flag matches but take no action (overrides config)")
     p.add_argument("--daemon",    action="store_true",
@@ -36,6 +36,12 @@ def parse_args() -> argparse.Namespace:
                    help="Test every configured connection and exit "
                         "(exit 1 if any configured service is unreachable)")
     return p.parse_args()
+
+
+def _settings(args) -> str:
+    """The settings database (an old config.yaml is imported on first start)."""
+    from core import settings_store
+    return settings_store.prepare(args.config, announce=None)
 
 
 def _run_connection_test(args) -> int:
@@ -55,19 +61,16 @@ def _run_connection_test(args) -> int:
     from core.config import load_config
     from core.connections import check_all
 
-    if not os.path.exists(args.config):
-        print(f"ERROR: Config file not found: {args.config}")
-        return 2
-
     try:
-        config = load_config(args.config)
+        location = _settings(args)
+        config = load_config(location)
     except Exception as exc:
         # A config that will not load is a different failure from a service
         # that will not answer, and deserves its own exit code.
         print(f"ERROR: Failed to load config: {exc}")
         return 2
 
-    print(f"Testing connections from {args.config}\n")
+    print(f"Testing connections from {location}\n")
 
     results = check_all(config)
     width = max(len(r["name"]) for r in results)
@@ -117,12 +120,8 @@ def _run_daemon(args):
     from core.config import load_config
     from core.scanner import Scanner
 
-    if not os.path.exists(args.config):
-        print(f"ERROR: Config file not found: {args.config}")
-        sys.exit(1)
-
     try:
-        config = load_config(args.config)
+        config = load_config(_settings(args))
     except Exception as exc:
         print(f"ERROR: Failed to load config: {exc}")
         sys.exit(1)
@@ -181,12 +180,8 @@ def main():
     from core.config import load_config
     from core.scanner import Scanner
 
-    if not os.path.exists(args.config):
-        print(f"ERROR: Config file not found: {args.config}")
-        sys.exit(1)
-
     try:
-        config = load_config(args.config)
+        config = load_config(_settings(args))
     except Exception as exc:
         print(f"ERROR: Failed to load config: {exc}")
         sys.exit(1)

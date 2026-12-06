@@ -41,8 +41,9 @@ def _float(val, default: float) -> float:
 
 
 def _load_raw(config_path: str) -> dict:
-    with open(config_path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    """The stored settings as a plain dict (a private copy, safe to change)."""
+    from core.config import load_raw_config
+    return load_raw_config(config_path) or {}
 
 
 def _save_raw(config_path: str, data: dict):
@@ -55,7 +56,7 @@ def _save_raw(config_path: str, data: dict):
     """
     doc = config_store.load_document(config_path)
     config_store.merge_into(doc.data, data)
-    config_store.save_document(config_path, doc)
+    config_store.save_document(config_path, doc, "Settings page")
 
 
 def _file_text(config_path: str) -> str:
@@ -178,7 +179,7 @@ def config_save():
             return _reject(f"Config invalid — not saved: {err}")
         # The submitted text replaces the file as a whole: this editor IS
         # the whole file, so a key the user deleted here is meant to go.
-        config_store.save_document(config_path, doc)
+        config_store.save_document(config_path, doc, "settings text editor")
         return redirect(url_for("config.config_view") + "?toast=Configuration+saved&level=success")
 
     # Form mode: the schema turns the form into ONLY the keys it contains;
@@ -196,7 +197,7 @@ def config_save():
     err = _validation_error(config_store.to_plain(doc.data))
     if err:
         return _reject(f"config invalid — {err}")
-    config_store.save_document(config_path, doc)
+    config_store.save_document(config_path, doc, "Settings page")
     return redirect(url_for("config.config_view") + "?toast=Configuration+saved&level=success")
 
 
@@ -1441,12 +1442,49 @@ def backups_list():
     return jsonify({"ok": True, "backups": backups})
 
 
+def _db_snapshot(db_path: str, dest: str) -> None:
+    """A consistent copy of a live SQLite database (WAL included).
+
+    Copying the file itself can miss changes still in the -wal file; the
+    online backup API reads through SQLite and gets everything committed.
+    """
+    import sqlite3
+    src = sqlite3.connect(db_path, timeout=30)
+    dst = sqlite3.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
 @config_bp.route("/config/backups/create", methods=["POST"])
 def backups_create():
-    """Create a new backup zip containing config.yaml and the SQLite DB."""
+    """Create a backup zip: the database (which holds every setting) plus a
+    readable settings.yaml copy of the current settings."""
+    import tempfile
     import zipfile
     from datetime import datetime
+    from core.paths import is_settings_db
     config_path = current_app.config["CONFIG_PATH"]
+    if is_settings_db(config_path):
+        backup_path = _backup_dir()
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        zip_name = f"inspectarr-backup-{ts}.zip"
+        zip_path = os.path.join(backup_path, zip_name)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                snap = os.path.join(tmp, "inspectarr.db")
+                _db_snapshot(config_path, snap)
+                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                    zf.write(snap, "inspectarr.db")
+                    zf.writestr("settings.yaml",
+                                config_store.dump_text(config_store.load_document(config_path)))
+            size = _human_size(os.path.getsize(zip_path))
+            return jsonify({"ok": True, "message": f"Backup created: {zip_name} ({size})"})
+        except Exception as exc:
+            return jsonify({"ok": False, "message": safe_error(exc)})
+
     raw = _load_raw(config_path)
     db_file = raw.get("state", {}).get("db_file", "./data/inspectarr.db")
     # Resolve db_file relative to the config directory

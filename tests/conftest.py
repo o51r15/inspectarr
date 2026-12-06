@@ -75,13 +75,24 @@ BASE_CONFIG = {
 
 
 def write_config(path, data) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, sort_keys=False)
+    """Store `data` as the settings at `path`: the settings database, or a
+    YAML file for the tests that cover importing one."""
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        from core import settings_store
+        settings_store.save(str(path), data, "test")
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(data, f, sort_keys=False)
     from core.config import invalidate_config_cache
     invalidate_config_cache()
 
 
 def read_config(path) -> dict:
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        from core import settings_store
+        return settings_store.read(str(path))[1]
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
@@ -105,9 +116,12 @@ def base_config():
 
 @pytest.fixture
 def config_path(tmp_path, monkeypatch, base_config):
+    # Settings live in the database (core/settings_store.py), the same file
+    # StateManager uses -- exactly as in the real app.
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data").mkdir()
-    path = tmp_path / "config.yaml"
+    path = tmp_path / "data" / "inspectarr.db"
+    monkeypatch.setenv("INSPECTARR_DATA_DIR", str(tmp_path / "data"))
     write_config(path, base_config)
     return str(path)
 

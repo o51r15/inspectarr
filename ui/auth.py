@@ -90,7 +90,7 @@ def _migrate_password(config_path: str, plaintext: str):
         doc = config_store.load_document(config_path)
         config_store.merge_into(
             doc.data, {"web": {"auth": {"password": generate_password_hash(plaintext)}}})
-        config_store.save_document(config_path, doc)
+        config_store.save_document(config_path, doc, "login password upgrade")
         log.info("Password auto-migrated to hash")
     except Exception as exc:
         log.warning(f"Password migration failed (non-fatal): {exc}")

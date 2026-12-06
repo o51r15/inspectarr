@@ -172,6 +172,19 @@ def parse_text(text: str) -> Document:
 
 
 def load_document(path: str) -> Document:
+    """The settings at `path` as an editable Document.
+
+    `path` is normally the settings database (core.paths); a YAML file path
+    is still accepted for importing and for tools that read a file.
+    """
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        import yaml as _pyyaml
+        from core import settings_store
+        _, data = settings_store.read(path)
+        # Through YAML text so the Document holds the same ruamel types a
+        # file load produced: callers (and the text editor) rely on them.
+        return parse_text(_pyyaml.safe_dump(data, sort_keys=False, allow_unicode=True))
     with open(path, encoding="utf-8") as f:
         return parse_text(f.read())
 
@@ -239,7 +252,18 @@ def to_plain(node):
     return node
 
 
-def save_document(path: str, doc: Document) -> None:
+def save_document(path: str, doc: Document, source: str = "") -> None:
+    """Store `doc` as the settings at `path`.
+
+    For the settings database this adds a new saved version (and none when
+    nothing changed); `source` says which part of the app saved it, for the
+    history list.
+    """
+    from core.paths import is_settings_db
+    if is_settings_db(path):
+        from core import settings_store
+        settings_store.save(path, to_plain(doc.data), source or "settings")
+        return
     write_text_atomic(path, dump_text(doc))
 
 

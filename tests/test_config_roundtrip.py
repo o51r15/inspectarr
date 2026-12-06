@@ -102,29 +102,25 @@ def test_unknown_top_level_key_survives(client, config_path, base_config):    # 
     assert read_config(config_path).get("my_note") == "kept by hand"
 
 
-def _with_comments(config_path, base_config):
-    """The fixture config, re-written with a header and an inline comment."""
-    text = "# my homelab notes -- please keep\n" + yaml.safe_dump(base_config, sort_keys=False)
-    lines = text.splitlines()
-    i = next(n for n, l in enumerate(lines) if l.startswith("on_arr_failure:"))
-    lines[i] += "   # think before changing"
-    with open(config_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+# Settings live in the database now (core/settings_store.py), so YAML comments
+# are not kept: the text editor shows and saves the settings themselves.
 
-
-def test_form_save_keeps_comments(client, config_path, base_config):
-    _with_comments(config_path, base_config)
-    _save(client, _unchanged_form(client))
-    text = open(config_path, encoding="utf-8").read()
-    assert text.startswith("# my homelab notes -- please keep\n")
-    assert "# think before changing" in text
-
-
-def test_yaml_editor_shows_and_keeps_comments(client, config_path, base_config):
-    _with_comments(config_path, base_config)
+def test_text_editor_shows_the_stored_settings(client, config_path):
     html = client.get("/config").get_data(as_text=True)
-    assert "# my homelab notes -- please keep" in html        # editor shows the real file
-    raw = open(config_path, encoding="utf-8").read().replace("# think before", "# THINK before")
-    resp = client.post("/config/save", data={"edit_mode": "yaml", "raw_yaml": raw})
+    assert "on_arr_failure: delete" in html
+    assert "sonarrkey" not in html                       # secrets stay masked
+
+
+def test_text_editor_save_changes_the_settings_and_adds_a_version(client, config_path):
+    from core import settings_store
+    before = settings_store.latest_id(config_path)
+    data = read_config(config_path)
+    data["on_arr_failure"] = "abort"
+    data["arrs"]["sonarr"]["api_key"] = "••••••••"      # masked, as the editor shows it
+    resp = client.post("/config/save", data={"edit_mode": "yaml", "raw_yaml": yaml.safe_dump(data)})
     assert resp.status_code == 302
-    assert "# THINK before changing" in open(config_path, encoding="utf-8").read()
+    after = read_config(config_path)
+    assert after["on_arr_failure"] == "abort"
+    assert after["arrs"]["sonarr"]["api_key"] == "sonarrkey"   # the mask restored it
+    assert settings_store.latest_id(config_path) == before + 1
+    assert settings_store.history(config_path, 1)[0]["source"] == "settings text editor"
