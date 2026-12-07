@@ -1,7 +1,7 @@
 services:
   inspectarr:
-    # :dev until 3.0 is released (it needs no config file); then :latest.
-    image: ghcr.io/o51r15/inspectarr:dev
+    # :latest is the newest release; :dev follows every change to main.
+    image: ghcr.io/o51r15/inspectarr:latest
     # build: .  # uncomment for local builds
     container_name: inspectarr
     user: "${PUID:-1000}:${PGID:-1000}"
