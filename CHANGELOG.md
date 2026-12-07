@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed - Short Prowlarr outages no longer show up as errors
+
+- When Prowlarr can't be reached for a moment (a nightly container backup
+  or an update stops it for a minute or two), the indexer jobs log a
+  warning and simply run again on the next scan. An error, which the daily
+  summary reports, is logged once only if Prowlarr is still unreachable
+  after 10 minutes, and a line says when it is back. Prowlarr answering
+  with an error (a wrong API key, say) is still reported straight away.
+
 ## [v3.0.0] - 2026-12-06
 
 Settings and the event log move into the database, with every saved version
