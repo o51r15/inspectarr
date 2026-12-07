@@ -48,6 +48,31 @@ Nothing is deleted: the old files stay where they were until you remove them.
   signs you out. `FLASK_SECRET_KEY` still overrides it. Set
   `INSPECTARR_SECURE_COOKIES=1` when Inspectarr is only reached over HTTPS.
 
+### Added - Behind a reverse proxy
+
+- `INSPECTARR_TRUSTED_PROXIES=<number of proxies>` (usually `1`) takes the
+  visitor's address, scheme and host from the proxy's `X-Forwarded-*`
+  headers. The wrong-password pause and System → Events then see each
+  visitor, instead of one shared proxy address that one person's typos
+  would lock for everyone, and a proxy that rewrites `Host` (nginx's
+  default) no longer makes every Save fail the cross-site check. Off by
+  default: without a proxy those headers could be faked.
+
+### Fixed - Found while checking 3.0
+
+- Sign-in could be switched on with no password saved, locking everyone
+  out. That save is now refused (Settings, the text editor, uploads and
+  restoring a version). An install already in that state shows how to get
+  back in (`--reset-password`) on the sign-in page.
+- When a session ended while a page was open, **Save** or **Clear log**
+  showed a page of JSON; they now go to the sign-in page and back. An open
+  live view of System → Events now stops when the session ends or the
+  password changes, and goes to sign in.
+- `logging.log_file` and `state.db_file` are removed from your settings on
+  start-up (after the old event log has been copied in): they no longer do
+  anything.
+- Wording that still mentioned "the config file" or "the log file".
+
 ### Changed - Settings live in the database
 
 - **Every setting is now kept in `inspectarr.db`** instead of `config.yaml`.

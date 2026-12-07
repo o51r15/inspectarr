@@ -98,6 +98,11 @@ touching anything, so you can check your rules before letting it act.
 
 ## Quick start
 
+> **Version note:** these instructions are for **3.0**, available now as the `:dev` image.
+> Until 3.0 is released, `:latest` is **2.2**, which still uses `config.yaml` and the browser's
+> login pop-up: follow the [2.2 README](https://github.com/o51r15/inspectarr/blob/v2.2.0/README.md)
+> for it.
+
 ### Docker Compose (recommended)
 
 ```yaml
@@ -152,10 +157,11 @@ need an API key instead (see [Signing in](#signing-in)).
 ### First steps
 
 1. Open `http://your-server:8585`.
-2. In **Settings → System → Login**, choose a password and turn sign-in on. It is off on a fresh
+2. In **Settings → Connections**, connect your download client and at least one of Sonarr,
+   Radarr or Lidarr. Press **Test** on each. Settings can't be saved until a download client is
+   connected, so this comes first.
+3. In **Settings → System → Login**, type a password and turn sign-in on. It is off on a fresh
    install so you can get in the first time.
-3. In **Settings → Connections**, connect your download client and at least one of Sonarr,
-   Radarr or Lidarr. Press **Test** on each.
 4. In **Settings → Protection**, choose **Watch only** and add a rule for each download category
    you want checked.
 5. Press **Resume** on the Overview page to start checking. Inspectarr starts paused on a fresh
@@ -209,6 +215,9 @@ curl -H "X-Api-Key: ia_..." http://your-server:8585/api/status
 
 The key opens `/api/*` only. `/api/health` is always open for health checks, and webhooks from
 Sonarr, Radarr and Lidarr use their own secret.
+
+Behind a reverse proxy, set `INSPECTARR_TRUSTED_PROXIES=1` (see [Configuration](#configuration)) so
+Inspectarr sees each visitor's own address rather than the proxy's.
 
 ### Notifications
 
@@ -318,7 +327,10 @@ A few things are set by environment variables instead:
 | Variable | What it does |
 |---|---|
 | `INSPECTARR_DATA_DIR` | Where the data folder is (default `/app/data` in Docker, `./data` from source) |
+| `INSPECTARR_PATH_MAP` | `<path as the download client sees it>:<path as Inspectarr sees it>` (comma-separated for several). With the download folder mounted read-only, Inspectarr confirms a removed release is really gone from disk |
+| `INSPECTARR_TRUSTED_PROXIES` | The number of reverse proxies in front of Inspectarr (usually `1`). Only set it when there is one: it trusts the visitor address the proxy forwards |
 | `INSPECTARR_SECURE_COOKIES` | Set to `1` when Inspectarr is only reached over HTTPS, so the sign-in cookie is never sent unencrypted |
+| `INSPECTARR_CSP` | `report-only` relaxes the browser security policy to reporting only, if something on your setup is blocked by it (please open an issue) |
 | `INSPECTARR_CONFIG` | An old `config.yaml` to import on first start, when upgrading from 2.x |
 
 ## Your data
@@ -331,7 +343,13 @@ Mount `data/` as a volume. It holds everything Inspectarr remembers:
 | `backups/` | Backups made under **Settings → System**, each a zip of the database and a readable `settings.yaml` |
 
 To back up by hand, stop the container and copy `inspectarr.db`, or use **Back up now** under
-**Settings → System** while it runs.
+**Settings → System** while it runs. A backup holds your connection passwords and API keys as
+they are stored, so keep it somewhere private.
+
+**To restore a backup:** stop Inspectarr, copy `inspectarr.db` out of the backup zip into the data
+folder (replacing the one there), delete `inspectarr.db-wal` and `inspectarr.db-shm` if they are
+there, and start it again. To go back to earlier settings only, use
+**Settings → System → Earlier versions** instead: no restart needed.
 
 ## Docker images
 
