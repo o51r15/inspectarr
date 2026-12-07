@@ -63,13 +63,24 @@
       tbody.insertBefore(row(entry), tbody.firstChild);
       while (tbody.children.length > 200) tbody.removeChild(tbody.lastChild);
     };
-    source.onerror = () => setLive(true, "Reconnecting…");
+    source.onerror = () => {
+      if (source && source.readyState === EventSource.CLOSED) {
+        // The browser gave up (it does that on a 401, e.g. when the session
+        // has ended), so this is not a reconnect. Ask once with fetch():
+        // if it is the session, core.js sends you to sign in and back.
+        source = null;
+        setLive(false);
+        fetch("/api/status").catch(() => {});
+        return;
+      }
+      setLive(true, "Reconnecting…");      // a dropped connection: it retries by itself
+    };
   };
 
   Actions["clear-log"] = async () => {
     const ok = await confirmDialog({
       title: "Clear the event log?",
-      body: "Every entry in the log file is deleted. Catches in Activity are not affected. This can't be undone.",
+      body: "Every event in the log is deleted. Catches in Activity are not affected. This can't be undone.",
       confirm: "Clear log",
       tone: "danger",
     });

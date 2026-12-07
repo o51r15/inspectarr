@@ -2,10 +2,9 @@
 tests/conftest.py -- shared fixtures.
 
 Every test gets:
-  * its own temp directory, chdir'd into, so the config can keep the
-    relative ./data/... paths that the Settings save path insists on
-    (ui/routes/config.py _validate_paths);
-  * its own config.yaml and SQLite database;
+  * its own temp directory, chdir'd into, with a data/ folder
+    (INSPECTARR_DATA_DIR) like the real app;
+  * its own settings in its own SQLite database;
   * a fake torrent client in place of the real one;
   * no network: any socket connect raises, so a forgotten outbound call
     fails loudly instead of hanging the suite.

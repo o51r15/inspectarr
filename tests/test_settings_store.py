@@ -3,6 +3,7 @@ Settings kept in the database (core/settings_store.py): every save is a
 version, nothing is lost on the way in or out, and an old config.yaml is
 imported once and left alone.
 """
+import os
 import sqlite3
 
 import pytest
@@ -87,8 +88,52 @@ def test_load_config_points_state_at_the_settings_database(db):
     data = settings_store.fresh_settings()
     data["qbittorrent"]["url"] = "http://q"
     data["state"] = {"db_file": "./elsewhere.db"}           # from an old config.yaml
-    settings_store.save(db, data)
+    settings_store.save(db, data, keep_retired=True)        # as the import stores it
     assert load_config(db).state.db_file == db
+
+
+# --- settings retired in 3.0 (logging.log_file, state.db_file) ---------------------
+
+def _with_retired(db):
+    data = settings_store.fresh_settings()
+    data["qbittorrent"]["url"] = "http://q"
+    data["logging"]["log_file"] = "./data/inspectarr.log.json"
+    data["state"] = {"db_file": "./data/inspectarr.db"}
+    return data
+
+
+def test_fresh_install_stores_no_retired_settings(db):
+    data = settings_store.fresh_settings()
+    assert "log_file" not in data["logging"] and "state" not in data
+
+
+def test_every_save_drops_retired_settings(db):
+    data = _with_retired(db)
+    settings_store.save(db, data, "Settings page")
+    _, stored = settings_store.read(db)
+    assert "log_file" not in stored["logging"] and "state" not in stored
+    assert data["state"] == {"db_file": "./data/inspectarr.db"}   # caller's dict untouched
+
+
+def test_import_keeps_them_until_retired_then_one_version(db, tmp_path):
+    import yaml
+    old = tmp_path / "config.yaml"
+    old.write_text(yaml.safe_dump(_with_retired(db)), encoding="utf-8")
+    settings_store.import_yaml(db, str(old))
+    _, stored = settings_store.read(db)
+    assert stored["logging"]["log_file"] and stored["state"]["db_file"]
+    before = settings_store.latest_id(db)
+    assert settings_store.retire_old_keys(db) == ["logging.log_file", "state.db_file"]
+    rev, stored = settings_store.read(db)
+    assert rev == before + 1 and "log_file" not in stored["logging"] and "state" not in stored
+    assert "removed settings that no longer apply" in settings_store.history(db, 1)[0]["source"]
+    assert settings_store.retire_old_keys(db) == []                 # nothing the second time
+    assert settings_store.latest_id(db) == rev
+
+
+def test_load_config_finds_the_old_event_log_beside_the_database(db):
+    settings_store.save(db, _with_retired(db))
+    assert load_config(db).logging.log_file == os.path.join(os.path.dirname(db), "inspectarr.log.json")
 
 
 def test_document_round_trip_is_lossless(db):

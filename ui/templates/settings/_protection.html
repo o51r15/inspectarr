@@ -25,13 +25,14 @@
             {% endfor %}
           </div>
           {% if cfg.get('dry_run') %}
-          {#- dry_run is the same idea as Watch only. It is only shown while it is
-              on (set in the config file), so it can be switched off from here. -#}
+          {#- dry_run is the same idea as Watch only. It has no box of its own and
+              is only shown while it is on (from All settings as text, or an
+              imported config.yaml), so it can be switched off from here. -#}
           <div class="callout mt-12">
             <div class="toggle-row m-0">
               <input type="hidden" name="_rendered" value="dry_run">
               <input type="checkbox" name="dry_run" id="dry_run" checked>
-              <label for="dry_run"><strong>Watch only is forced on by your config file</strong>
+              <label for="dry_run"><strong>Watch only is forced on by an older setting</strong>
                 (<code>dry_run: true</code>), whatever you pick above. Untick and save to let your choice above apply.</label>
             </div>
           </div>
@@ -206,8 +207,8 @@
           <p id="band-explainer" class="hint panel-sm"></p>
           <p class="hint mb-0">
             To grade a particular file type differently (for example treat <code>.rar</code> as low),
-            add it under <code>remediation.severity_overrides</code> in the
-            <a href="/config#file">config file</a>.
+            add it under <code>remediation.severity_overrides</code> in
+            <a href="/config#file">All settings as text</a>.
           </p>
         </div>
 

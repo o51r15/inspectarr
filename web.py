@@ -90,6 +90,37 @@ def _import_old_event_log(state, config_path: str) -> None:
         print(f"WARNING: could not copy the old event log ({exc})")
 
 
+def trusted_proxy_hops() -> int:
+    """INSPECTARR_TRUSTED_PROXIES as a number of proxies (0 = none, the
+    default). "true"/"yes" mean one. Anything else is ignored, loudly."""
+    raw = os.environ.get("INSPECTARR_TRUSTED_PROXIES", "").strip().lower()
+    if raw in ("", "0", "false", "no", "off"):
+        return 0
+    if raw in ("true", "yes", "on"):
+        return 1
+    if raw.isdigit() and 1 <= int(raw) <= 5:
+        return int(raw)
+    print(f"WARNING: INSPECTARR_TRUSTED_PROXIES={raw!r} is not a number of proxies "
+          f"from 1 to 5; ignoring it")
+    return 0
+
+
+def _retire_old_settings(config_path: str) -> None:
+    """Remove settings that no longer apply (core.settings_store.RETIRED).
+    Never stops start-up."""
+    from core.paths import is_settings_db
+    if not is_settings_db(config_path):
+        return
+    try:
+        from core import settings_store
+        removed = settings_store.retire_old_keys(config_path)
+        if removed:
+            print("Settings: removed " + ", ".join(removed)
+                  + " (the database and event log are always in the data folder now).")
+    except Exception as exc:
+        print(f"WARNING: could not tidy old settings ({exc})")
+
+
 def create_app(config_path: str) -> Flask:
     base_dir = os.path.dirname(os.path.abspath(__file__))
     app = Flask(
@@ -112,6 +143,16 @@ def create_app(config_path: str) -> Flask:
         SESSION_COOKIE_SECURE=os.environ.get("INSPECTARR_SECURE_COOKIES", "").lower() in ("1", "true", "yes"),
         PERMANENT_SESSION_LIFETIME=timedelta(days=30),
     )
+    # Behind a reverse proxy every visitor arrives from the proxy's address, so
+    # the wrong-password pause would lock everyone out at once and the event
+    # log would record only the proxy. INSPECTARR_TRUSTED_PROXIES=<number of
+    # proxies in front> takes the visitor's address (and scheme and host) from
+    # the X-Forwarded-* headers those proxies add. Opt-in: without a proxy,
+    # anyone could send those headers and pick their own address.
+    hops = trusted_proxy_hops()
+    if hops:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
     # SEC-8: cap request body size to 1 MB to prevent memory-spike attacks
     app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024
     # L-02: security response headers
@@ -152,6 +193,9 @@ def create_app(config_path: str) -> Flask:
     # The event log used to be data/inspectarr.log.json; copy it in once.
     if app.config["STATE"]:
         _import_old_event_log(app.config["STATE"], config_path)
+        # logging.log_file and state.db_file were only still needed for that
+        # copy; now they go, as one version saying so.
+        _retire_old_settings(config_path)
     # Old notification settings (urls + notify_on) become places to send to.
     from core.notify_targets import migrate_config as migrate_notify_targets
     migrate_notify_targets(config_path)
