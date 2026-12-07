@@ -23,8 +23,9 @@ DEFAULTS: dict = {
         "polling": {"enabled": True, "interval_seconds": 300},
         "webhooks": {"enabled": False, "secret": "", "scan_delay_seconds": 60},
     },
-    "logging": {"log_file": "./data/inspectarr.log.json", "retention_days": 30, "level": "INFO"},
-    "state": {"db_file": "./data/inspectarr.db"},
+    # The database and the event log are in the data folder (core/paths.py),
+    # not settings; logging.log_file and state.db_file were retired in 3.0.
+    "logging": {"retention_days": 30, "level": "INFO"},
     "remediation": {
         "operating_mode": "automatic",
         "min_severity": "LOW",

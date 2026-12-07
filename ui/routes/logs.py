@@ -85,15 +85,25 @@ def logs_download():
 @logs_bp.route("/logs/stream")
 def logs_stream():
     """SSE endpoint -- streams new events as they are recorded."""
+    from ui.auth import session_guard
     state = _state()
     level_filter = _level()
+    still_signed_in = session_guard()
 
     def generate():
         # M-04: cap SSE connection lifetime to prevent DoS from idle connections
         MAX_IDLE_SECONDS = 1800  # 30 min without activity -> close
+        RECHECK_SECONDS = 5      # sign-in ended (expired, password changed): stop
         idle_seconds = 0
+        next_check = time.monotonic() + RECHECK_SECONDS
         last_id = state.last_event_id()           # only events from now on
         while idle_seconds < MAX_IDLE_SECONDS:
+            if time.monotonic() >= next_check:
+                if not still_signed_in():
+                    # The browser reconnects, is refused, and logs.js then
+                    # sends it to the sign-in page.
+                    return
+                next_check = time.monotonic() + RECHECK_SECONDS
             try:
                 new = state.events_after(last_id, level_filter)
                 for event_id, entry in new:

@@ -4,7 +4,7 @@
  * through data-action="call" via the whitelist in settings-bridge.js.
  * Phase 3 reshapes this file by pane. */
   // ---- Edit mode ----
-  // The raw YAML editor is now the "Config file" pane with its own form, so
+  // The raw YAML editor is now the "All settings as text" pane with its own form, so
   // there is no mode to switch. Kept (and whitelisted) so an old link or
   // bookmark that calls it still lands somewhere sensible.
   function setEditMode(mode) {
@@ -115,7 +115,7 @@
   const paneNames = {
     connections: 'Connections', protection: 'Protection', scanning: 'Scanning',
     notifications: 'Notifications', indexers: 'Indexer health', ai: 'AI',
-    system: 'System', file: 'Config file',
+    system: 'System', file: 'All settings as text',
   };
   // Earlier tab names, so bookmarks and old links keep working.
   const paneAliases = {
@@ -176,12 +176,12 @@
     document.getElementById('active-pane-name').textContent = paneNames[pane];
     document.querySelectorAll('#settings-group .nav-group-items a').forEach(a =>
       a.classList.toggle('active', a.dataset.pane === pane));
-    // The Config file pane has its own Save button; the form's bar would mislead.
+    // The All-settings-as-text pane has its own Save button; the form's bar would mislead.
     document.getElementById('savebar').classList.toggle('d-none', pane === 'file');
     return pane;
   }
 
-  // Initial pane: a server-side YAML error re-opens the Config file pane;
+  // Initial pane: a server-side YAML error re-opens the All-settings-as-text pane;
   // otherwise the URL hash (e.g. /config#protection), default Connections.
   // Deferred hooks (loadBackups, loadOllamaModels) are re-fired for it at the
   // end of this file, once the showPane wrapper below exists.

@@ -44,6 +44,9 @@ _HASH_PREFIXES = ("pbkdf2:", "scrypt:")
 SHORT_SESSION_S = 12 * 3600
 LONG_SESSION_S = 30 * 86400
 
+NO_PASSWORD_MESSAGE = ("Sign-in is switched on, but no password has been set, so nobody can "
+                       "sign in. Set one on the server with the command below.")
+
 FREE_TRIES = 5            # wrong passwords before the first pause
 FIRST_PAUSE_S = 30
 MAX_PAUSE_S = 15 * 60
@@ -77,26 +80,54 @@ def _auth_settings(config_path: str) -> dict:
         raise SettingsUnreadable() from exc
 
 
-def _fingerprint(auth: dict) -> str:
+def _fingerprint(auth: dict, secret_key=None) -> str:
     """Changes whenever the username or password does, ending old sessions.
 
     The session cookie is signed but readable, so this is keyed with the
     server's secret: the cookie cannot be used to test password guesses
     offline (which matters for a legacy plaintext password)."""
     material = f"{auth.get('username', '')}\0{auth.get('password', '')}".encode("utf-8")
-    secret = str(current_app.secret_key or "").encode("utf-8")
+    key = current_app.secret_key if secret_key is None else secret_key
+    secret = str(key or "").encode("utf-8")
     return hmac.new(secret, material, hashlib.sha256).hexdigest()[:24]
 
 
-def _signed_in(auth: dict) -> bool:
-    user = session.get("user")
+def _session_valid(auth: dict, user, exp, fp, secret_key=None) -> bool:
     if not user or not isinstance(user, str):
         return False
-    if time.time() > float(session.get("exp") or 0):
+    try:
+        if time.time() > float(exp or 0):
+            return False
+    except (TypeError, ValueError):
         return False
-    if not hmac.compare_digest(str(session.get("fp") or ""), _fingerprint(auth)):
+    if not hmac.compare_digest(str(fp or ""), _fingerprint(auth, secret_key)):
         return False
     return hmac.compare_digest(user, str(auth.get("username", "")))
+
+
+def _signed_in(auth: dict) -> bool:
+    return _session_valid(auth, session.get("user"), session.get("exp"), session.get("fp"))
+
+
+def session_guard():
+    """For a response that stays open (the live event stream): a function
+    that says whether this request's sign-in still holds. The sign-in is
+    only checked when a request starts, so without this an open stream would
+    keep going after the session ran out or the password was changed."""
+    config_path = current_app.config["CONFIG_PATH"]
+    secret_key = current_app.secret_key
+    user, exp, fp = session.get("user"), session.get("exp"), session.get("fp")
+
+    def still_signed_in() -> bool:
+        try:
+            auth = _auth_settings(config_path)
+        except SettingsUnreadable:
+            return False                                   # fail closed, like check_auth
+        if not auth.get("enabled", False):
+            return True
+        return _session_valid(auth, user, exp, fp, secret_key)
+
+    return still_signed_in
 
 
 # --- API keys -------------------------------------------------------------------
@@ -166,6 +197,25 @@ def _wants_page() -> bool:
     return request.method == "GET" and "text/html" in (request.headers.get("Accept") or "")
 
 
+def _browser_form_post() -> bool:
+    """A page's own <form> submitted by the browser (Settings Save, Clear log),
+    as opposed to fetch() or a script: those don't ask for HTML."""
+    if request.method == "GET" or request.path.startswith("/api/"):
+        return False
+    if "text/html" not in (request.headers.get("Accept") or ""):
+        return False
+    ctype = request.mimetype or ""
+    return ctype in ("application/x-www-form-urlencoded", "multipart/form-data")
+
+
+def _back_to_referring_page() -> str:
+    """The page the form was on, if it was on this site; otherwise home."""
+    ref = urlparse(request.headers.get("Referer") or "")
+    if ref.netloc and ref.netloc != request.host:
+        return "/"
+    return ref.path + (f"?{ref.query}" if ref.query else "") if ref.path else "/"
+
+
 def _safe_next(target: str | None) -> str:
     """Only paths on this site: no scheme, no host, no //evil.example.
 
@@ -217,6 +267,10 @@ def check_auth(config_path: str):
     if _wants_page():
         nxt = request.full_path if request.query_string else path
         return redirect(url_for("auth.login", next=_safe_next(nxt)))
+    if _browser_form_post():
+        # The session ended while the page was open. What was typed is lost
+        # either way; a sign-in page and the way back beat a screen of JSON.
+        return redirect(url_for("auth.login", next=_safe_next(_back_to_referring_page())), 303)
     return jsonify({"ok": False, "message": "Sign in to Inspectarr first.",
                     "signed_in": False}), 401
 
@@ -310,6 +364,10 @@ def login():
     nxt = _safe_next(request.values.get("next"))
     if not auth.get("enabled"):
         return redirect(nxt)
+    if not str(auth.get("password") or ""):
+        # Settings refuse to save this, but an older install or a hand-edited
+        # backup can still get here. Nobody can sign in; say how to fix it.
+        return _render_login(NO_PASSWORD_MESSAGE, 503 if request.method == "POST" else 200)
     if request.method == "GET":
         if _signed_in(auth):
             return redirect(nxt)

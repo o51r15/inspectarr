@@ -110,6 +110,31 @@ def test_no_old_log_is_fine(state, tmp_path):
     assert state.get_app_state("events_imported_from_file") == "no file"
 
 
+def test_upgrade_copies_the_log_from_its_old_custom_place_then_retires_the_setting(config_path, tmp_path):
+    """An imported config.yaml may name its own log file. That location is
+    used once, for the copy, and the setting is then removed."""
+    from core import settings_store
+    from tests.conftest import read_config
+    data = read_config(config_path)
+    data["logging"]["log_file"] = "./data/custom-events.json"      # relative to the app folder
+    data["state"] = {"db_file": "./data/inspectarr.db"}
+    settings_store.save(config_path, data, "imported from config.yaml", keep_retired=True)
+    _old_log(tmp_path / "data" / "custom-events.json",
+             [json.dumps({"timestamp": _iso(hours=2), "level": "ACTION", "event": "from-custom"})])
+
+    from web import create_app
+    app = create_app(config_path)
+    try:
+        events = [e["event"] for e in app.config["STATE"].read_events()[0]]
+        assert "from-custom" in events
+        # Gone afterwards. (Whichever start-up save comes first drops them:
+        # the log location was read when start-up loaded the settings.)
+        stored = read_config(config_path)
+        assert "log_file" not in stored["logging"] and "state" not in stored
+    finally:
+        app.config["STATE"].close()
+
+
 # --- the pages and the API ------------------------------------------------------
 
 def _app_state(app):

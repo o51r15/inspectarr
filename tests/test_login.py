@@ -121,6 +121,85 @@ def test_legacy_plaintext_password_is_upgraded(app, config_path):
     assert stored.startswith(("pbkdf2:", "scrypt:"))
 
 
+# --- sign-in switched on without a password ----------------------------------------
+
+def _no_password(config_path):
+    return read_config(config_path)["web"]["auth"]
+
+
+def _fresh_install_login(config_path):
+    """What a fresh install stores: sign-in off, a username, no password."""
+    data = read_config(config_path)
+    data["web"]["auth"] = {"enabled": False, "username": "admin"}
+    write_config(config_path, data)
+
+
+def test_form_allows_sign_in_once_a_password_exists(app, client, config_path):
+    _fresh_install_login(config_path)
+    r = client.post("/config/save", data={"_rendered": ["auth_enabled"], "auth_enabled": "on",
+                                          "auth_username": "admin", "auth_password": "long-password"})
+    assert r.status_code == 302
+    assert _no_password(config_path)["enabled"] is True
+
+
+def test_form_refuses_sign_in_without_password(app, client, config_path):
+    _fresh_install_login(config_path)
+    r = client.post("/config/save", data={"_rendered": ["auth_enabled"], "auth_enabled": "on",
+                                          "auth_username": "admin", "auth_password": ""})
+    assert r.status_code == 200 and "no password is set" in r.get_data(as_text=True)
+    assert not _no_password(config_path).get("enabled")
+    assert client.get("/", headers=PAGE).status_code == 200     # still open, not locked
+
+
+def test_form_refuses_sign_in_without_username(app, client, config_path):
+    r = client.post("/config/save", data={"_rendered": ["auth_enabled"], "auth_enabled": "on",
+                                          "auth_username": " ", "auth_password": "long-password"})
+    assert "username is empty" in r.get_data(as_text=True)
+    assert not _no_password(config_path).get("enabled")
+
+
+def test_text_editor_refuses_sign_in_without_password(app, client, config_path):
+    import yaml
+    data = read_config(config_path)
+    data["web"]["auth"] = {"enabled": True, "username": "admin"}
+    r = client.post("/config/save", data={"edit_mode": "yaml", "raw_yaml": yaml.safe_dump(data)})
+    assert "no password is set" in r.get_data(as_text=True)
+    assert not _no_password(config_path).get("enabled")
+
+
+def test_upload_and_restore_refuse_sign_in_without_password(app, client, config_path):
+    import io
+    import yaml
+    from core import settings_store
+    data = read_config(config_path)
+    data["web"]["auth"] = {"enabled": True, "username": "admin"}
+    r = client.post("/config/settings/import",
+                    data={"file": (io.BytesIO(yaml.safe_dump(data).encode()), "s.yaml")},
+                    content_type="multipart/form-data")
+    assert r.get_json()["ok"] is False and "no password" in r.get_json()["message"]
+    # an earlier version in that state cannot be restored either
+    bad = settings_store.save(config_path, data, "test: bad version")
+    data["web"]["auth"] = {"enabled": False, "username": "admin"}
+    write_config(config_path, data)
+    r = client.post("/config/settings/restore", json={"id": bad})
+    assert r.get_json()["ok"] is False and "no password" in r.get_json()["message"]
+    assert not _no_password(config_path).get("enabled")
+
+
+def test_existing_install_without_password_explains_the_way_back_in(app, config_path):
+    data = read_config(config_path)
+    data["web"]["auth"] = {"enabled": True, "username": "admin"}
+    write_config(config_path, data)              # as an older version could have stored it
+    c = app.test_client()
+    assert c.get("/", headers=PAGE).headers["Location"].startswith("/login")
+    html = c.get("/login").get_data(as_text=True)
+    assert "no password has been set" in html and "--reset-password" in html
+    token = login_csrf(c)
+    r = c.post("/login", data={"csrf": token, "username": "admin", "password": ""})
+    assert r.status_code == 503
+    assert not _events(app, "sign_in_failed")    # not counted as a wrong password
+
+
 # --- sessions ---------------------------------------------------------------------
 
 def _cookie(resp):
@@ -158,6 +237,82 @@ def test_forged_cookie_values_do_not_sign_in(app, auth_on):
         s["exp"] = time.time() + 3600
         s["fp"] = "0" * 24
     assert c.get("/api/logs").status_code == 401
+
+
+HTML_FORM = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+
+
+def test_form_post_after_the_session_ended_goes_to_sign_in_and_back(app, auth_on):
+    c = app.test_client()
+    r = c.post("/config/save", data={"edit_mode": "form"},
+               headers={**HTML_FORM, "Referer": "http://localhost/config?x=1"})
+    assert r.status_code == 303
+    assert r.headers["Location"] == "/login?next=/config?x%3D1"
+    # an empty form still arrives as a form (browsers always send the type)
+    r = c.post("/logs/clear", data={}, content_type="application/x-www-form-urlencoded",
+               headers={**HTML_FORM, "Referer": "http://localhost/system/events"})
+    assert r.status_code == 303 and r.headers["Location"] == "/login?next=/system/events"
+
+
+def test_form_post_with_an_odd_or_missing_referer_goes_home(app, auth_on):
+    for ref in ("http://localhost//evil.example", ""):
+        r = app.test_client().post("/config/save", data={"edit_mode": "form"},
+                                   headers={**HTML_FORM, "Referer": ref} if ref else HTML_FORM)
+        assert r.status_code == 303 and r.headers["Location"] == "/login?next=/", ref
+
+
+def test_form_post_from_another_site_is_still_refused_outright(app, auth_on):
+    r = app.test_client().post("/config/save", data={"edit_mode": "form"},
+                               headers={**HTML_FORM, "Referer": "http://evil.example/config"})
+    assert r.status_code == 403
+
+
+def test_fetch_and_scripts_still_get_json_401(app, auth_on):
+    c = app.test_client()
+    assert c.post("/config/save", data={"x": "1"}).status_code == 401              # Accept */*
+    assert c.post("/config/api-key/new", json={}, headers=HTML_FORM).status_code == 401  # JSON body
+    assert c.post("/api/scan", data={}, headers=HTML_FORM).status_code == 401      # /api/ never
+
+
+def test_an_open_live_stream_notices_when_the_sign_in_ends(app, config_path, signed_in):
+    """The stream re-checks the sign-in it started with (ui.auth.session_guard)."""
+    from flask import session
+    from werkzeug.security import generate_password_hash
+    from ui.auth import session_guard
+    with signed_in.session_transaction() as s:
+        values = dict(s)
+    with app.test_request_context("/logs/stream"):
+        session.update(values)
+        still_signed_in = session_guard()
+    assert still_signed_in()
+    data = read_config(config_path)
+    data["web"]["auth"]["password"] = generate_password_hash("another-pass")
+    write_config(config_path, data)
+    assert not still_signed_in()                         # password changed: stop
+    data["web"]["auth"]["enabled"] = False
+    write_config(config_path, data)
+    assert still_signed_in()                             # sign-in switched off: fine
+
+
+def test_an_open_live_stream_stops_when_the_session_runs_out(app, signed_in):
+    from flask import session
+    from ui.auth import session_guard
+    with signed_in.session_transaction() as s:
+        values = dict(s)
+    values["exp"] = time.time() + 0.2
+    with app.test_request_context("/logs/stream"):
+        session.update(values)
+        still_signed_in = session_guard()
+    assert still_signed_in()
+    time.sleep(0.3)
+    assert not still_signed_in()
+
+
+def test_nothing_is_saved_by_the_redirected_post(app, auth_on, config_path):
+    before = read_config(config_path)
+    app.test_client().post("/config/save", data={"edit_mode": "yaml", "raw_yaml": "x: 1"},
+                           headers=HTML_FORM)
+    assert read_config(config_path) == before
 
 
 # --- sign-out ----------------------------------------------------------------------

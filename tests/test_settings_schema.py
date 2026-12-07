@@ -140,8 +140,7 @@ def test_trimmed_config_is_unchanged_after_unchanged_save(client, config_path):
     minimal = {
         "qbittorrent": {"url": "http://qbit.test:8080", "username": "u", "password": "p"},
         "on_arr_failure": "delete",
-        "logging": {"log_file": "./data/inspectarr.log.json"},
-        "state": {"db_file": "./data/inspectarr.db"},
+        "logging": {"retention_days": 30},
     }
     _write_text(config_path, minimal)
     rev = settings_store.latest_id(config_path)
@@ -152,8 +151,7 @@ def test_trimmed_config_is_unchanged_after_unchanged_save(client, config_path):
 
 def test_changing_an_unmentioned_setting_writes_it(client, config_path):
     minimal = {"qbittorrent": {"url": "http://q", "username": "u", "password": "p"},
-               "logging": {"log_file": "./data/inspectarr.log.json"},
-               "state": {"db_file": "./data/inspectarr.db"}}
+               "logging": {"retention_days": 30}}
     _write_text(config_path, minimal)
     fields = _form(client)
     fields["retry_max_attempts"] = "4"

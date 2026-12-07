@@ -96,13 +96,37 @@ def get(path: str, rev_id: int) -> dict | None:
     return json.loads(row["data"]) if row else None
 
 
-def save(path: str, data: dict, source: str = "") -> int:
+# Settings that no longer mean anything now that settings and events live in
+# the database. Imported config.yaml files carry them; nothing reads them.
+RETIRED = (("logging", "log_file"), ("state", "db_file"))
+
+
+def drop_retired(data: dict) -> list[str]:
+    """Remove RETIRED keys from `data` in place; return their dotted names.
+    A section left empty by it (state:) goes too."""
+    removed = []
+    for section, key in RETIRED:
+        block = data.get(section)
+        if isinstance(block, dict) and key in block:
+            del block[key]
+            removed.append(f"{section}.{key}")
+            if not block:
+                del data[section]
+    return removed
+
+
+def save(path: str, data: dict, source: str = "", keep_retired: bool = False) -> int:
     """Store `data` as the current settings. Returns its revision id.
 
-    Nothing is written when `data` equals the current settings.
+    Nothing is written when `data` equals the current settings. RETIRED keys
+    are dropped, except by the one-time config.yaml import: the old event-log
+    location is still needed once, to copy that log in (see retire_old_keys).
     """
     if not isinstance(data, dict):
         raise TypeError("settings must be a mapping")
+    if not keep_retired:
+        data = json.loads(_dumps(data))      # a copy: the caller's dict is left alone
+        drop_retired(data)
     text = _dumps(data)
     with _LOCK, _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -174,7 +198,19 @@ def import_yaml(path: str, yaml_path: str, source: str = "") -> int:
         data = yaml.safe_load(f) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{yaml_path} does not hold a settings mapping")
-    return save(path, data, source or f"imported from {yaml_path}")
+    return save(path, data, source or f"imported from {yaml_path}", keep_retired=True)
+
+
+def retire_old_keys(path: str) -> list[str]:
+    """Drop RETIRED keys from the current settings, as one new version.
+    Called at start-up once the old event log has been copied in. Returns
+    what was removed (empty when there was nothing to do)."""
+    _, data = read(path)
+    removed = drop_retired(data)
+    if removed:
+        save(path, data, "update: removed settings that no longer apply ("
+             + ", ".join(removed) + ")")
+    return removed
 
 
 def fresh_settings() -> dict:

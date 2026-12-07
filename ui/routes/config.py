@@ -106,21 +106,19 @@ def _get_state(cfg):
     )
 
 
-def _validate_paths(data: dict) -> str | None:
-    """
-    SEC-5 + M-11: reject log_file / db_file paths that escape the project
-    directory.  Blocks both '..' traversal and absolute paths.
-    """
-    import os
-    for section, key in [("logging", "log_file"), ("state", "db_file")]:
-        path = data.get(section, {}).get(key, "")
-        if not path:
-            continue
-        normalized = os.path.normpath(path)
-        if ".." in normalized.split(os.sep) or ".." in normalized.split("/"):
-            return f"{section}.{key} must not contain '..' path components"
-        if os.path.isabs(normalized):
-            return f"{section}.{key} must be a relative path"
+def _sign_in_problem(data: dict) -> str | None:
+    """Sign-in switched on without a username or password would lock everyone
+    out: the save is refused. Checked when saving only (form, text editor,
+    upload, restore), never when loading, so an install already in that state
+    still starts and the sign-in page can explain the way back in."""
+    auth = (data.get("web") or {}).get("auth") or {}
+    if not isinstance(auth, dict) or not auth.get("enabled"):
+        return None
+    if not str(auth.get("username") or "").strip():
+        return "sign-in is on but the username is empty. Fill in Settings → System → Login first"
+    if not str(auth.get("password") or "").strip():
+        return ("sign-in is on but no password is set. Type a password under "
+                "Settings → System → Login before turning sign-in on")
     return None
 
 
@@ -130,10 +128,12 @@ def _validation_error(data: dict) -> str | None:
     before writing it to disk. Returns an error string or None if valid.
     A config that saves but fails load_config() silently stops all scans.
     """
-    # SEC-5: path traversal check before core validation
-    path_err = _validate_paths(data)
-    if path_err:
-        return path_err
+    # SEC-5's path check (logging.log_file / state.db_file escaping the data
+    # folder) went with those settings: every save drops them
+    # (core.settings_store.RETIRED), so they can no longer be set.
+    auth_err = _sign_in_problem(data)
+    if auth_err:
+        return auth_err
     # Every problem, in sentences core.config wrote itself (no exception text
     # reaches the page). The old safe_error(exc) kept only the first line of
     # the exception, which was always just "Config validation failed:".
@@ -294,8 +294,7 @@ def settings_restore():
         return jsonify({"ok": False, "message": f"Version {rev_id} is no longer kept."}), 404
     err = _validation_error(old)
     if err:
-        return jsonify({"ok": False, "message": f"Version {rev_id} would not load, so it was not "
-                                                f"restored: {err}"}), 400
+        return jsonify({"ok": False, "message": f"Version {rev_id} was not restored: {err}"}), 400
     new_id = settings_store.restore(config_path, rev_id)
     return jsonify({"ok": True, "message": f"Restored version {rev_id} (saved as version {new_id}).",
                     "id": new_id})
@@ -342,7 +341,7 @@ def settings_import():
             "Inspectarr has nothing saved for. Type the real value in, or remove that line.")}), 400
     problems = _validation_error(config_store.to_plain(doc.data))
     if problems:
-        return jsonify({"ok": False, "message": "Not saved, the settings would not load: " + problems}), 400
+        return jsonify({"ok": False, "message": "Not saved: " + problems}), 400
     config_store.save_document(config_path, doc, "uploaded settings file")
     return jsonify({"ok": True, "message": "Settings replaced with the uploaded file. "
                                            "The previous version is under Earlier versions."})

@@ -630,6 +630,12 @@ def load_config(path: str = "config.yaml") -> AppConfig:
         # The settings live in the database, so that IS the database: a stored
         # state.db_file from an imported config.yaml must not point elsewhere.
         cfg.state.db_file = os.path.abspath(path)
+        # Where the pre-3.0 event log file was, for its one-time copy into
+        # the database: a stored logging.log_file until that has happened,
+        # then beside the database.
+        if not (raw.get("logging") or {}).get("log_file"):
+            cfg.logging.log_file = os.path.join(os.path.dirname(os.path.abspath(path)),
+                                                "inspectarr.log.json")
     return cfg
 
 
