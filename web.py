@@ -100,8 +100,9 @@ def trusted_proxy_hops() -> int:
         return 1
     if raw.isdigit() and 1 <= int(raw) <= 5:
         return int(raw)
-    print(f"WARNING: INSPECTARR_TRUSTED_PROXIES={raw!r} is not a number of proxies "
-          f"from 1 to 5; ignoring it")
+    # The value itself is not repeated: env values do not belong in logs.
+    print("WARNING: INSPECTARR_TRUSTED_PROXIES is not a number of proxies from 1 to 5; "
+          "ignoring it")
     return 0
 
 
