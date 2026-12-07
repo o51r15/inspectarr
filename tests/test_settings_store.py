@@ -136,6 +136,15 @@ def test_load_config_finds_the_old_event_log_beside_the_database(db):
     assert load_config(db).logging.log_file == os.path.join(os.path.dirname(db), "inspectarr.log.json")
 
 
+def test_load_config_without_a_path_reads_the_settings_database(db):
+    data = settings_store.fresh_settings()
+    data["qbittorrent"]["url"] = "http://default-location"
+    settings_store.save(db, data)
+    # the autouse fixture points INSPECTARR_DATA_DIR at db's folder
+    assert load_raw_config()["qbittorrent"]["url"] == "http://default-location"
+    assert load_config().qbittorrent.url == "http://default-location"
+
+
 def test_document_round_trip_is_lossless(db):
     tricky = {
         "words": ["on", "off", "yes", "no", "y", "n", "null", "~", "true"],

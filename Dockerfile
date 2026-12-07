@@ -31,8 +31,8 @@ USER inspectarr
 
 # Healthcheck probes /api/health, which reports process, database and
 # scheduler state and returns 503 when a core component has failed.
-# It must NOT point at "/" -- that route is behind basic auth, so an
-# auth-enabled deployment would report unhealthy and be restarted forever.
+# It must NOT point at "/" -- that route is behind sign-in, so a
+# sign-in-enabled deployment would report unhealthy and be restarted forever.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8585/api/health')" || exit 1
 

@@ -1,7 +1,7 @@
 """
-Read and write config.yaml without losing anything the user put there.
+Read and write the settings without losing anything the user put there.
 
-Every in-app write of config.yaml goes through here: the Settings form, the
+Every in-app write of the settings goes through here: the Settings form, the
 raw YAML editor, the auth password migration, and (later) the setup wizard.
 
 Three properties, each one a past bug:
@@ -40,7 +40,7 @@ _DEFAULT_LAYOUT = (2, 2, 0)  # mapping indent, sequence indent, dash offset
 
 @dataclass
 class Document:
-    """A parsed config.yaml plus the layout to write it back in."""
+    """Parsed settings plus the layout to write them back in."""
     data: CommentedMap
     layout: tuple = _DEFAULT_LAYOUT
 

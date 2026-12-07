@@ -72,6 +72,11 @@ Nothing is deleted: the old files stay where they were until you remove them.
   start-up (after the old event log has been copied in): they no longer do
   anything.
 - Wording that still mentioned "the config file" or "the log file".
+- **Unraid template:** the container could not start on a default Unraid
+  appdata folder (owned by `nobody:users`): the image ignores `PUID`/`PGID`.
+  The template now runs it as `99:100` (Extra Parameters `--user 99:100`)
+  and drops the two unused variables. Existing Unraid installs: add
+  `--user 99:100` under Extra Parameters.
 
 ### Changed - Settings live in the database
 

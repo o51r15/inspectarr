@@ -52,7 +52,7 @@ body:
     id: logs
     attributes:
       label: Relevant log lines
-      description: From the Activity → Events page or `docker logs inspectarr`. Redact keys and addresses.
+      description: From System → Events or `docker logs inspectarr`. Redact keys and addresses.
       render: text
   - type: textarea
     id: environment

@@ -541,7 +541,7 @@ def _config_signature(path: str):
 
 def invalidate_config_cache(path: str = None) -> None:
     """
-    Drop cached parses. Called after the app writes config.yaml.
+    Drop cached parses. Called after the app saves settings.
 
     Belt and braces alongside stat validation: an in-app save must be visible
     immediately even if two writes land inside one filesystem timestamp tick.
@@ -570,7 +570,7 @@ def config_cache_stats() -> dict:
 _CACHE_COUNTERS = {"hits": 0, "misses": 0, "reloads": 0}
 
 
-def load_raw_config(path: str = "config.yaml") -> dict:
+def load_raw_config(path: str | None = None) -> dict:
     """
     The parsed YAML for `path`, from cache when the file has not changed.
 
@@ -578,7 +578,12 @@ def load_raw_config(path: str = "config.yaml") -> dict:
     it -- as the Settings save path legitimately does -- would poison every
     later reader. Copying costs 0.064 ms against 9.56 ms to reparse, so
     safety here is 149x cheaper than the alternative.
+
+    With no `path`, the settings database (core.paths.settings_location()).
     """
+    if path is None:
+        from core.paths import settings_location
+        path = settings_location()
     abspath = os.path.abspath(path)
     sig = _config_signature(abspath)
 
@@ -613,7 +618,7 @@ def load_raw_config(path: str = "config.yaml") -> dict:
         return copy.deepcopy(raw)
 
 
-def load_config(path: str = "config.yaml") -> AppConfig:
+def load_config(path: str | None = None) -> AppConfig:
     """
     Load and validate the config.
 
@@ -622,7 +627,12 @@ def load_config(path: str = "config.yaml") -> AppConfig:
     they get back -- inspectarr.py sets dry_run, tests flip feature switches
     -- so handing out a shared instance would let one caller's change leak
     into everyone else's.
+
+    With no `path`, the settings database (core.paths.settings_location()).
     """
+    if path is None:
+        from core.paths import settings_location
+        path = settings_location()
     raw = load_raw_config(path)
     cfg = _parse_config(raw)
     from core.paths import is_settings_db

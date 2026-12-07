@@ -1,7 +1,7 @@
 """
 ui/routes/notify.py -- Settings -> Notifications: the places to send to.
 
-Each place is saved straight to config.yaml (notifications.apprise.targets)
+Each place is saved straight to the settings (notifications.apprise.targets)
 by these endpoints, not by the Settings form. Secret fields never go back to
 the browser: a place is shown by a safe description (notify_targets.describe).
 """

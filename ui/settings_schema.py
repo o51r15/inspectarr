@@ -1,5 +1,5 @@
 """
-What each Settings form field is, and where it lives in config.yaml.
+What each Settings form field is, and where it lives in the settings.
 
 One row per field replaces the old _form_to_config(), which rebuilt the whole
 file from the form and so dropped anything it did not know about (S2) or
@@ -52,7 +52,7 @@ KEEP = _Keep()
 @dataclass(frozen=True)
 class Field:
     name: str                         # form field name
-    path: tuple                       # where it lives in config.yaml
+    path: tuple                       # where it lives in the settings
     kind: str                         # str | int | float | bool | lines | list | secret | secret_lines | password
     label: str = ""                   # for error messages
     choices: tuple = ()

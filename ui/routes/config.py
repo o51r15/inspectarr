@@ -47,7 +47,7 @@ def _load_raw(config_path: str) -> dict:
 
 
 def _save_raw(config_path: str, data: dict):
-    """Write `data` into config.yaml through the comment-preserving store.
+    """Write `data` into the settings through the settings store.
 
     Keys in `data` are merged into the existing document; keys it does not
     mention are left exactly as they are, comments included. Atomic write,
@@ -525,7 +525,7 @@ def prowlarr_indexers_ai():
 
 @config_bp.route("/config/prowlarr/save", methods=["POST"])
 def prowlarr_save():
-    """Merge the Prowlarr config block into config.yaml."""
+    """Merge the Prowlarr block into the settings."""
     config_path = current_app.config["CONFIG_PATH"]
     data        = request.get_json(silent=True) or {}   # SEC-5
     try:
@@ -1122,7 +1122,7 @@ def ai_history():
 
 @config_bp.route("/config/ollama/model", methods=["POST"])
 def ollama_set_model():
-    """Save the selected Ollama model to config.yaml."""
+    """Save the selected Ollama model to the settings."""
     config_path = current_app.config["CONFIG_PATH"]
     data = request.get_json(silent=True) or {}
     model = data.get("model", "").strip()

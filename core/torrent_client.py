@@ -322,14 +322,14 @@ def build_torrent_client(config: AppConfig) -> AbstractTorrentClient:
     Factory: return the correct torrent client based on config.torrent_client.
 
     HOW IT WORKS
-    The torrent_client field in config.yaml selects the backend:
+    The torrent_client setting selects the backend:
     - "qbittorrent" (default) → QBittorrentClient
     - "transmission"          → TransmissionClient
     - "deluge"                → DelugeClient
 
     WHAT COULD GO WRONG
     - If torrent_client is set to "transmission" but no transmission block exists
-      in config.yaml, we raise TorrentClientError (config validation should catch
+      in the settings, we raise TorrentClientError (config validation should catch
       this earlier, but we guard here too).
     - Imports are deferred to avoid circular imports with config.py.
     """
