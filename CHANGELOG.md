@@ -7,8 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-Planned as **3.0.0**: settings and the event log move into the database, and sign-in becomes a
-page. Two changes need action when upgrading.
+## [v3.0.0] - 2026-12-06
+
+Settings and the event log move into the database, with every saved version
+kept, and signing in becomes a proper page instead of the browser's pop-up.
+Two changes need action when upgrading.
 
 ### Upgrading from 2.x
 
@@ -21,6 +24,7 @@ page. Two changes need action when upgrading.
 4. **Scripts and dashboards** that sent a username and password (`curl -u`, `Authorization: Basic`)
    now get `401`. Create a key under **Settings → System → API key** and send it as `X-Api-Key`.
    Browsers need nothing: they get the new sign-in page with the same username and password.
+5. **Unraid:** add `--user 99:100` under *Extra Parameters* (the updated template does this).
 
 Nothing is deleted: the old files stay where they were until you remove them.
 

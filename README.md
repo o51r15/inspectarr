@@ -98,11 +98,6 @@ touching anything, so you can check your rules before letting it act.
 
 ## Quick start
 
-> **Version note:** these instructions are for **3.0**, available now as the `:dev` image.
-> Until 3.0 is released, `:latest` is **2.2**, which still uses `config.yaml` and the browser's
-> login pop-up: follow the [2.2 README](https://github.com/o51r15/inspectarr/blob/v2.2.0/README.md)
-> for it.
-
 ### Docker Compose (recommended)
 
 ```yaml
