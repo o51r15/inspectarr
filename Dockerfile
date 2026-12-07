@@ -8,7 +8,7 @@
 # Pinned 2026-11-25: python:3.12-slim = 3.12.16 on Debian trixie.
 # To refresh: docker buildx imagetools inspect python:3.12-slim
 #             (use the top-level "Digest:", whose MediaType is an index).
-FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # Create a non-root user for the app
 RUN groupadd -r inspectarr && useradd -r -g inspectarr -d /app inspectarr
