@@ -7,7 +7,7 @@ The core (core/) is never modified by the UI layer.
 
 Usage:
     python3 web.py
-    python3 web.py --config /path/to/config.yaml
+    python3 web.py --config /path/to/config.yaml   # an old 2.x config.yaml, imported on first start
 
 CLI runs (no UI) still use:
     python3 inspectarr.py --dry-run
@@ -183,7 +183,7 @@ def create_app(config_path: str) -> Flask:
     app.config["CAL_RUNNER"] = (CalibrationRunner(app.config["STATE"], config_path)
                                 if app.config["STATE"] else None)
     # The old single prowlarr.ollama.system_prompt setting becomes a stored
-    # prompt (or nothing, if it was the Default) and leaves config.yaml.
+    # prompt (or nothing, if it was the Default) and leaves the settings.
     if app.config["STATE"]:
         from core.scoring_prompts import migrate_config_prompt
         migrate_config_prompt(app.config["STATE"], config_path)

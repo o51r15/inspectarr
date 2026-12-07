@@ -6,7 +6,7 @@ one or two plain fields; Inspectarr builds the Apprise address from them.
 Each place has its own list of events, so removals can go to a phone while
 the daily summary goes to email.
 
-Stored in config.yaml under notifications.apprise.targets:
+Stored in the settings under notifications.apprise.targets:
 
     targets:
       - id: 1
@@ -33,7 +33,7 @@ from urllib.parse import quote, urlparse
 log = logging.getLogger("inspectarr")
 
 # --- what can be sent ----------------------------------------------------------
-# (key, label). Keys are what config.yaml stores; "action", "quarantine",
+# (key, label). Keys are what the settings store; "action", "quarantine",
 # "error", "dry_run" and "startup" are the same keys notify_on always used.
 EVENTS = (
     ("action", "A bad release was removed or blocked"),
@@ -303,7 +303,7 @@ def send_now(url: str, title: str, body: str) -> tuple[bool, str]:
     return False, explain_failure(captured.getvalue(), url)
 
 
-# --- reading config.yaml --------------------------------------------------------------
+# --- reading the settings -------------------------------------------------------------
 
 def _events(value, fallback) -> list[str]:
     if value is None:
@@ -314,7 +314,7 @@ def _events(value, fallback) -> list[str]:
 
 
 def parse_targets(apprise_raw: dict, summary_enabled: bool = False) -> list[dict]:
-    """The places to send to, from notifications.apprise in config.yaml.
+    """The places to send to, from notifications.apprise in the settings.
 
     Returns plain dicts: id, service, fields, events, enabled, url (None when
     the fields are incomplete -- such a place is shown, but sent nothing).

@@ -2,7 +2,7 @@
 core/llm_client.py — Ollama integration for AI-powered indexer scoring
 
 Optional feature. When prowlarr.ollama.url and prowlarr.ollama.model are set
-in config.yaml, the scorer calls ollama_score_indexers() after computing
+in the settings, the scorer calls ollama_score_indexers() after computing
 deterministic scores. Ollama receives ALL available data about each indexer
 (including the deterministic score) and produces the final 0-100 health score.
 

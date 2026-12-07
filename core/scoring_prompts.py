@@ -119,7 +119,7 @@ def delete(state, prompt_id: int) -> None:
 # --- the old single setting ------------------------------------------------------
 
 def migrate_config_prompt(state, config_path: str) -> str | None:
-    """Move prowlarr.ollama.system_prompt out of config.yaml.
+    """Move prowlarr.ollama.system_prompt out of the settings.
 
     Before prompts were kept here, a custom prompt was one config setting
     holding the WHOLE prompt (answer format included). Run at every start:
@@ -127,7 +127,7 @@ def migrate_config_prompt(state, config_path: str) -> str | None:
       * the same as the Default (a saved copy) -> nothing is created;
       * different -> it becomes the next Prompt N and is put in use;
 
-    and either way the key is removed from config.yaml, so it cannot sit
+    and either way the key is removed from the settings, so it cannot sit
     there looking as if it still did something. Returns what happened, for
     the log. Never raises: a failed migration leaves the key and the Default.
     """
@@ -141,21 +141,21 @@ def migrate_config_prompt(state, config_path: str) -> str | None:
         outcome = "removed an empty system_prompt setting"
         if old.strip() and not is_default(old):
             text = strip_format(old)
-            # A restored old config.yaml brings the key back: reuse the prompt
+            # Restoring old settings brings the key back: reuse the prompt
             # it already became instead of adding a copy at every start.
             same = next((p for p in state.list_scoring_prompts()
                          if _norm(p["text"]) == _norm(text)), None)
             pid = same["id"] if same else state.create_scoring_prompt(text, name="from config.yaml")
             if pid:
                 use(state, pid)
-                outcome = (f"moved the custom scoring prompt from config.yaml into "
+                outcome = (f"moved the custom scoring prompt from the settings into "
                            f"{label(state.get_scoring_prompt(pid))}, in use")
         elif old.strip():
-            outcome = "removed system_prompt from config.yaml: it was the Default"
+            outcome = "removed system_prompt from the settings: it was the Default"
         del ollama["system_prompt"]
         config_store.save_document(config_path, doc, "update: scoring instructions")
         log.info(f"Scoring prompts: {outcome}")
         return outcome
     except Exception as exc:
-        log.warning(f"Scoring prompts: could not migrate system_prompt from config.yaml: {exc}")
+        log.warning(f"Scoring prompts: could not migrate system_prompt from the settings: {exc}")
         return None

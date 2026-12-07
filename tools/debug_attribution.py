@@ -109,10 +109,12 @@ def main():
     p.add_argument("infohash", help="Torrent infohash to trace")
     p.add_argument("--app", choices=["radarr", "sonarr", "lidarr"],
                    help="Which arr to query (default: all enabled)")
-    p.add_argument("--config", default="config.yaml")
+    p.add_argument("--config", default=None,
+                   help="Settings database (default: data/inspectarr.db, "
+                        "or INSPECTARR_DATA_DIR / INSPECTARR_DB)")
     args = p.parse_args()
 
-    config = load_config(args.config)
+    config = load_config(args.config)          # None: the settings database
 
     if not config.prowlarr.enabled:
         print("Prowlarr is not enabled in config — attribution is inactive.")
