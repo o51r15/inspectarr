@@ -1,30 +1,30 @@
-# Contributing to Inspectarr
+# Contributing
 
-Thanks for your interest in contributing! Inspectarr is a homelab project and contributions of all sizes are welcome.
+Inspectarr is a homelab project kept up in spare time. Bug reports, fixes and small improvements are all welcome.
 
-## Getting Started
+## Reporting a bug
 
-1. Fork the repo and clone it locally
-2. Run from source: `pip install -r requirements.txt && python3 web.py`, then add your
-   connection details under **Settings → Connections** (they are kept in `data/inspectarr.db`)
-3. Run the tests: `pytest` (each test gets its own temporary database)
-4. Or use the dev container: open in VS Code with the Dev Containers extension
+Use the [bug report form](https://github.com/o51r15/inspectarr/issues/new?template=bug_report.yml). The most useful things to include are your Inspectarr version, whether you run it in Docker or from source, and the relevant lines from **System → Events**. Take out API keys, passwords and your own addresses first.
 
-## Submitting Changes
+Questions and setup help go in [Discussions](https://github.com/o51r15/inspectarr/discussions), where the answer can help the next person too. Security problems go through a [private advisory](https://github.com/o51r15/inspectarr/security/advisories/new), never a public issue.
 
-- Open an issue first for large features so we can discuss the approach
-- Keep PRs focused — one feature or fix per PR
-- Follow the existing code style (Python, Flask, Jinja2)
-- Test your changes against a running qBittorrent + Prowlarr setup if possible
+## Asking for a feature
 
-## Bug Reports
+Use the [feature request form](https://github.com/o51r15/inspectarr/issues/new?template=feature_request.yml), and describe the problem you're trying to solve, not only the fix you have in mind.
 
-Use the [bug report template](https://github.com/o51r15/inspectarr/issues/new?template=bug_report.md). Include your Inspectarr version, Docker or source install, and any relevant log output.
+## Working on the code
 
-## Feature Requests
+1. Fork the repo and clone it.
+2. Run it from source: `pip install -r requirements.txt && python3 web.py`, then add your connections under **Settings → Connections**. They're kept in `data/inspectarr.db`.
+3. Run the tests with `pytest`. Each test gets its own temporary database, so nothing touches your real one.
 
-Use the [feature request template](https://github.com/o51r15/inspectarr/issues/new?template=feature_request.md). Describe the problem you're trying to solve, not just the solution you want.
+The dev container works too: open the repo in VS Code with the Dev Containers extension.
 
-## Code of Conduct
+## Pull requests
 
-Be respectful. This is a hobby project maintained in spare time. Constructive feedback is welcome; demands are not.
+- For a large change, open an issue first so we can agree on the approach.
+- Keep each pull request to one fix or feature.
+- Follow the existing style (Python, Flask, Jinja2), and add a line under **Unreleased** in `CHANGELOG.md` for anything a user would notice.
+- If you can, try it against a real download client and Prowlarr, not only the tests.
+
+Be civil. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies here.
