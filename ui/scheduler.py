@@ -1,6 +1,7 @@
 import logging
 import sys
 import threading
+import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -8,6 +9,59 @@ from typing import Optional
 # print() to stderr in others, so half of what the scheduler did never
 # reached the log file the UI reads.
 log = logging.getLogger("inspectarr")
+
+
+def _is_unreachable(exc: BaseException) -> bool:
+    """Prowlarr could not be reached at all (refused, timed out, no route),
+    as opposed to answering with an error. Looks through chained exceptions,
+    since scoring code may wrap the requests error in its own."""
+    import requests
+    seen = 0
+    while exc is not None and seen < 6:
+        if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
+class ProwlarrOutages:
+    """
+    How long each Prowlarr job has been unable to reach Prowlarr.
+
+    A short outage is normal: the nightly container backup stops Prowlarr for
+    a couple of minutes, and so does an update. The jobs run again on the next
+    scan anyway, so the first miss is only a warning; an ERROR (which the
+    daily summary reports) is logged once if Prowlarr is still unreachable
+    after GRACE_S, and a line says when it is back.
+    """
+    GRACE_S = 10 * 60
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._since: dict[str, float] = {}
+        self._reported: set[str] = set()
+
+    def failed(self, job: str) -> tuple[str | None, int]:
+        """("warn" | "error" | None, minutes unreachable). None: already
+        reported for this outage, nothing more to log."""
+        now = self._clock()
+        first = self._since.setdefault(job, now)
+        minutes = int((now - first) // 60)
+        if job in self._reported:
+            return None, minutes
+        if now - first >= self.GRACE_S:
+            self._reported.add(job)
+            return "error", minutes
+        return "warn", minutes
+
+    def ok(self, job: str) -> bool:
+        """The job reached Prowlarr. True when an outage had been reported."""
+        self._since.pop(job, None)
+        if job in self._reported:
+            self._reported.discard(job)
+            return True
+        return False
 
 
 class Scheduler:
@@ -33,6 +87,8 @@ class Scheduler:
         # Persists the most recent flagged torrent across clean scans and restarts.
         # Never reset to None when a clean scan runs — only updated when flagged > 0.
         self.last_detection: Optional[dict] = None
+        # Prowlarr briefly down (nightly backup, an update): warn, don't alarm.
+        self._prowlarr_outages = ProwlarrOutages()
 
         # Persistent state — best effort; None if config/DB unavailable at startup
         self._state = self._init_state()
@@ -337,6 +393,7 @@ class Scheduler:
             if scored is None:
                 scored = scorer.score_all(skip_ai=True)   # fast deterministic pass
             am_result = scorer.auto_manage(scored)
+            self._prowlarr_job_ok("auto_manage")
             if am_result.get("disabled") or am_result.get("re_enabled"):
                 self._state.write_log({
                     "level": "INFO", "event": "prowlarr_auto_manage",
@@ -344,14 +401,38 @@ class Scheduler:
                     "re_enabled": am_result["re_enabled"],
                 })
         except Exception as exc:
-            if self._state:
-                try:
-                    self._state.write_log({
-                        "level": "ERROR", "event": "prowlarr_auto_manage_failed",
-                        "reason": str(exc),
-                    })
-                except Exception as db_exc:
-                    print(f"DB logging failed (auto_manage): {db_exc}", file=sys.stderr)
+            self._prowlarr_job_failed("auto_manage", "prowlarr_auto_manage_failed", exc)
+
+    def _prowlarr_job_ok(self, job: str) -> None:
+        if self._prowlarr_outages.ok(job) and self._state:
+            try:
+                self._state.write_log({"level": "INFO", "event": "prowlarr_reachable_again",
+                                       "job": job})
+            except Exception as db_exc:
+                print(f"DB logging failed ({job}): {db_exc}", file=sys.stderr)
+
+    def _prowlarr_job_failed(self, job: str, error_event: str, exc: Exception) -> None:
+        """Log a failed Prowlarr job. Unreachable: a warning first, an ERROR
+        only if it lasts (ProwlarrOutages). Anything else: an ERROR now."""
+        if not self._state:
+            return
+        entry = {"level": "ERROR", "event": error_event, "reason": str(exc)}
+        if _is_unreachable(exc):
+            verdict, minutes = self._prowlarr_outages.failed(job)
+            if verdict is None:
+                return                      # already reported for this outage
+            if verdict == "warn":
+                entry = {"level": "WARNING", "event": "prowlarr_unreachable", "job": job,
+                         "reason": str(exc),
+                         "note": "tried again on the next scan; an error is logged if "
+                                 "Prowlarr is still unreachable after "
+                                 f"{ProwlarrOutages.GRACE_S // 60} minutes"}
+            else:
+                entry["reason"] = f"Prowlarr unreachable for {minutes} minutes: {exc}"
+        try:
+            self._state.write_log(entry)
+        except Exception as db_exc:
+            print(f"DB logging failed ({job}): {db_exc}", file=sys.stderr)
 
     def _notify_ai_rejected(self, config, verdict):
         """
@@ -436,18 +517,13 @@ class Scheduler:
             if not SCORING_LOCK.acquire(blocking=False):
                 return None, False
             try:
-                return self._reorder_locked(config, now, ProwlarrClient, IndexerScorer)
+                result = self._reorder_locked(config, now, ProwlarrClient, IndexerScorer)
             finally:
                 SCORING_LOCK.release()
+            self._prowlarr_job_ok("reorder")
+            return result
         except Exception as exc:
-            if self._state:
-                try:
-                    self._state.write_log({
-                        "level": "ERROR", "event": "prowlarr_auto_reorder_failed",
-                        "reason": str(exc),
-                    })
-                except Exception as db_exc:
-                    print(f"DB logging failed (auto_reorder): {db_exc}", file=sys.stderr)
+            self._prowlarr_job_failed("reorder", "prowlarr_auto_reorder_failed", exc)
         # Nothing usable to hand back -- the caller scores for itself.
         return None, False
 

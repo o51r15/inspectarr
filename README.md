@@ -98,11 +98,6 @@ touching anything, so you can check your rules before letting it act.
 
 ## Quick start
 
-> **Version note:** these instructions are for **3.0**, available now as the `:dev` image.
-> Until 3.0 is released, `:latest` is **2.2**, which still uses `config.yaml` and the browser's
-> login pop-up: follow the [2.2 README](https://github.com/o51r15/inspectarr/blob/v2.2.0/README.md)
-> for it.
-
 ### Docker Compose (recommended)
 
 ```yaml
@@ -251,8 +246,8 @@ for that indexer.
 | **Searches** | How rarely it fails (called *Reliability* in Settings). Login failures count 3×, download failures 2×, searches 1×, RSS checks 0.5× | 30% |
 | **Downloads** | How often a grab from it succeeds | 25% |
 | **Safety** | How rarely its releases turn out to be bad | 20% |
-| *Paused* | 20 points off while Prowlarr has paused the indexer for repeated errors | — |
-| *Trend* | Up to 10 points either way, from the direction of its last five scores | — |
+| *Paused* | 20 points off while Prowlarr has paused the indexer for repeated errors | |
+| *Trend* | Up to 10 points either way, from the direction of its last five scores | |
 
 Indexers are reordered on a schedule you choose (once a day by default) or straight away with
 **Rescore & reorder**. Pin an indexer to keep it where it is. You can also have Inspectarr switch
