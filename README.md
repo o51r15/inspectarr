@@ -365,6 +365,12 @@ A [dev container](https://containers.dev/) configuration is included for VS Code
 - [Releases](https://github.com/o51r15/inspectarr/releases): what changed in each version
 - [Security policy](SECURITY.md): how to report a vulnerability privately
 
+## Related projects
+
+[bitmagnet](https://github.com/o51r15/bitmagnet) is a self-hosted torrent search engine you can add to Prowlarr as an indexer, so inspectarr scores it like any other.
+
+More tools for Plex, Sonarr, Radarr and home servers are on [projects.sickbot.org](https://projects.sickbot.org/).
+
 ## License
 
 [MIT](LICENSE)
