@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security - A saved key is only sent to the server it was saved for
+
+- The Test buttons under Settings → Connections used the saved password or API
+  key with whatever address was in the request, so it could be sent to another
+  server. Now the saved one is used only when the address is the same server
+  (same http/https, host and port). With a different address, type the key in.
+- Saving a changed address has the same rule, on the Settings page, in the text
+  editor and for an uploaded file: **when you move a service to a new address,
+  type its password or API key again in the same save.** In the text editor and
+  uploads this also covers the ntfy, Gotify and email notification places.
+
 ### Fixed - Short Prowlarr outages no longer show up as errors
 
 - When Prowlarr can't be reached for a moment (a nightly container backup

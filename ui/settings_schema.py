@@ -24,6 +24,7 @@ import copy
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 from werkzeug.security import generate_password_hash
 
@@ -311,6 +312,7 @@ def form_to_updates(form, current: dict = None) -> dict:
         if not (rules == [] and current is not None and _absent(current, ("rules",))):
             updates["rules"] = rules
     check_secret_changes(updates, current)
+    check_address_changes(updates, current)
     return updates
 
 
@@ -361,6 +363,18 @@ def check_secret_changes(updates: dict, current: dict = None) -> None:
                     f"Nothing was saved: the {f.title} box holds your Inspectarr login password, "
                     "which usually means your browser's password manager filled it in. "
                     "Reload the page and enter the right value.")
+
+
+def check_address_changes(updates: dict, current: dict = None) -> None:
+    """Refuse a save that moves a service to another server but keeps its
+    stored key, which would send that key to the new server. Typing the key
+    again (or clearing it) in the same save is what allows the move."""
+    for url_path, secret_path in SECRET_ADDRESSES.items():
+        if _absent(updates, url_path) or not _absent(updates, secret_path):
+            continue                              # address untouched, or key typed/cleared
+        if _get(current or {}, secret_path) and _moved(_get(updates, url_path),
+                                                       _get(current, url_path)):
+            raise FieldError(_retype_message(secret_path))
 
 
 def _join(titles: list) -> str:
@@ -472,6 +486,64 @@ _MASKED_URL = re.compile(
     r"^(?:[A-Za-z][\w+.-]*://)?" + re.escape(SECRET_MASK) + r" \(saved (\d+)\)$")
 
 
+# Each stored key or password belongs to the server it was saved with:
+# {where the address is: where its secret is}. Every service whose secret is
+# sent to an address from Settings must be listed here.
+SECRET_ADDRESSES = {
+    ("qbittorrent", "url"): ("qbittorrent", "password"),
+    ("transmission", "url"): ("transmission", "password"),
+    ("deluge", "url"): ("deluge", "password"),
+    ("arrs", "sonarr", "url"): ("arrs", "sonarr", "api_key"),
+    ("arrs", "radarr", "url"): ("arrs", "radarr", "api_key"),
+    ("arrs", "lidarr", "url"): ("arrs", "lidarr", "api_key"),
+    ("prowlarr", "url"): ("prowlarr", "api_key"),
+}
+# The same for places to send notifications to: the fields that decide which
+# server gets the secret (an email address picks the mail server).
+_TARGET_ADDRESS_FIELDS = {"ntfy": ("server",), "gotify": ("server",), "email": ("address", "smtp")}
+
+
+def _origin(url: str):
+    """(scheme, host, port), or None for an address that is empty or that two
+    URL parsers could read differently ("http://evil\\@saved" is `saved` to
+    urllib and `evil` to requests). None never matches anything."""
+    text = url.strip()
+    if "://" not in text:
+        text = "http://" + text
+    if "\\" in text or "@" in text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return None
+    try:
+        parts = urlsplit(text)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:                            # bad port or bad [IPv6]
+        return None
+    return (parts.scheme, parts.hostname, port) if parts.hostname else None
+
+
+def same_server(url, saved_url) -> bool:
+    """Would a request to `url` go to the server `saved_url` names? The path
+    may differ; http and https count as different (http sends the key in clear)."""
+    url, saved_url = str(url or "").strip(), str(saved_url or "").strip()
+    if not url or not saved_url:
+        return False
+    if url == saved_url:
+        return True
+    origin = _origin(url)
+    return origin is not None and origin == _origin(saved_url)
+
+
+def _moved(url, saved_url) -> bool:
+    """An emptied address is not a move: nothing is sent anywhere, and filling
+    it in again later counts as one."""
+    return bool(str(url or "").strip()) and not same_server(url, saved_url)
+
+
+def _retype_message(secret_path: tuple) -> str:
+    title = next(f.title for f in FIELDS if f.path == secret_path)
+    return (f"the address changed, so the saved {title} was not used. "
+            "Type it in again to use it with the new address.")
+
+
 def _get(tree, path: tuple):
     node = tree
     for key in path:
@@ -552,7 +624,14 @@ def restore_secrets(tree, current: dict) -> None:
 
     Used by the raw YAML editor: whatever still carries the mask is put back
     to what is stored, so editing the file never leaks or loses a secret.
+
+    A masked key whose server address was changed is refused (FieldError):
+    see SECRET_ADDRESSES.
     """
+    for url_path, secret_path in SECRET_ADDRESSES.items():
+        if (_get(tree, secret_path) == SECRET_MASK and _get(current, secret_path)
+                and _moved(_get(tree, url_path), _get(current, url_path))):
+            raise FieldError(_retype_message(secret_path))
     for path in SECRET_PATHS:
         if _get(tree, path) == SECRET_MASK:
             _assign(tree, path, _get(current, path) or "")
@@ -587,12 +666,25 @@ def restore_target_secrets(targets, stored_targets) -> None:
             if not old or old.get("service") != target.get("service") or not old_value:
                 raise FieldError(f"Notification place {target.get('id')}: '{key}' stands for a saved "
                                  "value that no longer exists. Type it in again.")
+            for name in _TARGET_ADDRESS_FIELDS.get(str(target.get("service")), ()):
+                if str(fields.get(name) or "") != str(old["fields"].get(name) or ""):
+                    raise FieldError(f"Notification place {target.get('id')}: '{name}' changed, so the "
+                                     f"saved '{key}' was not used. Type it in again.")
             fields[key] = old_value
 
 
-def resolve_secret(submitted, path: tuple, config_path: str) -> str:
-    """For the Test buttons: the mask means 'use the stored value'."""
+def resolve_secret(submitted, path: tuple, url, config_path: str) -> tuple:
+    """For the Test buttons: the mask means 'use the stored value'.
+
+    Returns (secret, None), or (None, message) when `url` is not the server
+    the stored value was saved for: it is never sent anywhere else."""
     if submitted != SECRET_MASK:
-        return submitted or ""
+        return submitted or "", None
     from core.config import load_raw_config
-    return _get(load_raw_config(config_path), path) or ""
+    raw = load_raw_config(config_path)
+    stored = _get(raw, path) or ""
+    url_path = next(u for u, secret in SECRET_ADDRESSES.items() if secret == path)
+    if stored and not same_server(url, _get(raw, url_path)):
+        message = _retype_message(path)
+        return None, message[0].upper() + message[1:]
+    return stored, None
