@@ -151,7 +151,7 @@ def test_test_button_with_mask_uses_stored_key(client, secret_config, monkeypatc
 
     import core.arrs.sonarr
     monkeypatch.setattr(core.arrs.sonarr, "SonarrClient", FakeSonarr)
-    resp = client.post("/config/test/sonarr", json={"url": "http://s", "api_key": SECRET_MASK})
+    resp = client.post("/config/test/sonarr", json={"url": "http://sonarr.test:8989", "api_key": SECRET_MASK})
     assert resp.get_json()["ok"] is True and seen["api_key"] == "SONARR-SECRET-222"
     client.post("/config/test/sonarr", json={"url": "http://s", "api_key": "TYPED"})
     assert seen["api_key"] == "TYPED"

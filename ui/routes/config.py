@@ -338,7 +338,8 @@ def settings_import():
     except settings_schema.FieldError:
         return jsonify({"ok": False, "message": (
             "Not saved: the file has a masked password or key (••••••••) that this "
-            "Inspectarr has nothing saved for. Type the real value in, or remove that line.")}), 400
+            "Inspectarr has nothing saved for, or that belongs to an address the file changes. "
+            "Type the real value in, or remove that line.")}), 400
     problems = _validation_error(config_store.to_plain(doc.data))
     if problems:
         return jsonify({"ok": False, "message": "Not saved: " + problems}), 400
@@ -353,7 +354,10 @@ def test_qbit():
     body     = request.get_json(silent=True) or {}   # SEC-5: no 415 on bad body
     url      = body.get("url", "")
     username = body.get("username", "")
-    password = settings_schema.resolve_secret(body.get("password", ""), ('qbittorrent', 'password'), current_app.config["CONFIG_PATH"])
+    password, refused = settings_schema.resolve_secret(
+        body.get("password", ""), ("qbittorrent", "password"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = QBittorrentClient(url, username, password)
         ok     = client.test_connection()
@@ -368,7 +372,10 @@ def test_transmission():
     body     = request.get_json(silent=True) or {}
     url      = body.get("url", "")
     username = body.get("username", "")
-    password = settings_schema.resolve_secret(body.get("password", ""), ('transmission', 'password'), current_app.config["CONFIG_PATH"])
+    password, refused = settings_schema.resolve_secret(
+        body.get("password", ""), ("transmission", "password"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = TransmissionClient(url, username, password)
         ok     = client.test_connection()
@@ -382,7 +389,10 @@ def test_deluge():
     from core.deluge import DelugeClient
     body     = request.get_json(silent=True) or {}
     url      = body.get("url", "")
-    password = settings_schema.resolve_secret(body.get("password", ""), ('deluge', 'password'), current_app.config["CONFIG_PATH"])
+    password, refused = settings_schema.resolve_secret(
+        body.get("password", ""), ("deluge", "password"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = DelugeClient(url, password)
         ok     = client.test_connection()
@@ -396,7 +406,10 @@ def test_lidarr():
     from core.arrs.lidarr import LidarrClient
     body    = request.get_json(silent=True) or {}   # SEC-5
     url     = body.get("url", "")
-    api_key = settings_schema.resolve_secret(body.get("api_key", ""), ('arrs', 'lidarr', 'api_key'), current_app.config["CONFIG_PATH"])
+    api_key, refused = settings_schema.resolve_secret(
+        body.get("api_key", ""), ("arrs", "lidarr", "api_key"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = LidarrClient(url, api_key)
         ok     = client.test_connection()
@@ -410,7 +423,10 @@ def test_radarr():
     from core.arrs.radarr import RadarrClient
     body    = request.get_json(silent=True) or {}   # SEC-5
     url     = body.get("url", "")
-    api_key = settings_schema.resolve_secret(body.get("api_key", ""), ('arrs', 'radarr', 'api_key'), current_app.config["CONFIG_PATH"])
+    api_key, refused = settings_schema.resolve_secret(
+        body.get("api_key", ""), ("arrs", "radarr", "api_key"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = RadarrClient(url, api_key)
         ok     = client.test_connection()
@@ -424,7 +440,10 @@ def test_sonarr():
     from core.arrs.sonarr import SonarrClient
     body    = request.get_json(silent=True) or {}   # SEC-5
     url     = body.get("url", "")
-    api_key = settings_schema.resolve_secret(body.get("api_key", ""), ('arrs', 'sonarr', 'api_key'), current_app.config["CONFIG_PATH"])
+    api_key, refused = settings_schema.resolve_secret(
+        body.get("api_key", ""), ("arrs", "sonarr", "api_key"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = SonarrClient(url, api_key)
         ok     = client.test_connection()
@@ -1536,8 +1555,10 @@ def test_prowlarr():
     from core.prowlarr import ProwlarrClient
     body    = request.get_json(silent=True) or {}   # SEC-5
     url     = body.get("url", "")
-    api_key = settings_schema.resolve_secret(body.get("api_key", ""), ("prowlarr", "api_key"),
-                                             current_app.config["CONFIG_PATH"])
+    api_key, refused = settings_schema.resolve_secret(
+        body.get("api_key", ""), ("prowlarr", "api_key"), url, current_app.config["CONFIG_PATH"])
+    if refused:
+        return jsonify({"ok": False, "message": refused})
     try:
         client = ProwlarrClient(url, api_key)
         ok     = client.test_connection()
