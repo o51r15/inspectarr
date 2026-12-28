@@ -382,6 +382,10 @@ class AppConfig:
 # Loader
 # ---------------------------------------------------------------------------
 
+class SettingsInvalid(ValueError):
+    """The stored settings do not pass validation."""
+
+
 def _as_int(value, default: int) -> int:
     """
     int() that never raises.
@@ -886,7 +890,7 @@ def settings_problems(raw: dict) -> list[str]:
 def _validate(raw: dict, rules: list[Rule], arrs: ArrsConfig) -> None:
     errors = _problems(raw, rules, arrs)
     if errors:
-        raise ValueError(
+        raise SettingsInvalid(
             "Config validation failed:\n" + "\n".join(f"  - {e}" for e in errors)
         )
 

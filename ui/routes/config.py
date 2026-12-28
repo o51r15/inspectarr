@@ -6,7 +6,7 @@ import logging
 import threading
 from datetime import datetime
 
-from ui.routes._utils import safe_error
+from ui.routes._utils import plain_error
 from core import config_store
 from ui import settings_schema
 
@@ -135,7 +135,7 @@ def _validation_error(data: dict) -> str | None:
     if auth_err:
         return auth_err
     # Every problem, in sentences core.config wrote itself (no exception text
-    # reaches the page). The old safe_error(exc) kept only the first line of
+    # reaches the page). The old plain_error(exc) kept only the first line of
     # the exception, which was always just "Config validation failed:".
     from core.config import settings_problems
     problems = settings_problems(data)
@@ -363,7 +363,7 @@ def test_qbit():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/test/transmission", methods=["POST"])
@@ -381,7 +381,7 @@ def test_transmission():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/test/deluge", methods=["POST"])
@@ -398,7 +398,7 @@ def test_deluge():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/test/lidarr", methods=["POST"])
@@ -415,7 +415,7 @@ def test_lidarr():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/test/radarr", methods=["POST"])
@@ -432,7 +432,7 @@ def test_radarr():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/test/sonarr", methods=["POST"])
@@ -449,7 +449,7 @@ def test_sonarr():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return jsonify({"ok": False, "message": plain_error(e)})
 
 
 @config_bp.route("/config/qbit/categories", methods=["GET"])
@@ -469,7 +469,7 @@ def qbit_categories():
         categories = sorted(name for name in cat_map.keys() if name)
         return jsonify({"ok": True, "categories": categories})
     except Exception as exc:
-        return jsonify({"ok": False, "categories": [], "message": safe_error(exc)})
+        return jsonify({"ok": False, "categories": [], "message": plain_error(exc)})
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +502,7 @@ def prowlarr_indexers():
                         "last_reorder": state.get_app_state("last_prowlarr_reorder"),
                         "reorder_interval_hours": cfg.prowlarr.reorder_interval_hours})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/prowlarr/indexers/ai", methods=["GET"])
@@ -539,7 +539,7 @@ def prowlarr_indexers_ai():
             r.pop("_raw", None)
         return jsonify({"ok": True, "indexers": results})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/prowlarr/save", methods=["POST"])
@@ -579,7 +579,7 @@ def prowlarr_save():
         _save_raw(config_path, raw)
         return jsonify({"ok": True})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/prowlarr/set-ignored", methods=["POST"])
@@ -599,7 +599,7 @@ def prowlarr_set_ignored():
         )
         return jsonify({"ok": True})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/prowlarr/rescore", methods=["POST"])
@@ -619,7 +619,7 @@ def prowlarr_rescore():
         changed = scorer.reorder()
         return jsonify({"ok": True, "changed": changed})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 # ---------------------------------------------------------------------------
@@ -790,7 +790,7 @@ def ai_set_model():
                         if not validated else f"{model} applied"),
         })
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
 
 @config_bp.route("/config/ai/calibration", methods=["GET"])
@@ -810,7 +810,7 @@ def ai_calibration():
         raw = _load_raw(current_app.config["CONFIG_PATH"])
         ollama = ((raw.get("prowlarr") or {}).get("ollama") or {})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
     model = ollama.get("model") or ""
     url = (ollama.get("url") or "").strip()
@@ -860,7 +860,7 @@ def ai_validate():
             runner.wake()
         return jsonify({"ok": True, "message": "Calibration started", "run_id": run_id})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
 
 @config_bp.route("/config/ai/validate/status", methods=["GET"])
@@ -1046,7 +1046,7 @@ def ai_test_connection():
             "model_count": len(models),
         })
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/ollama/models", methods=["GET"])
@@ -1087,7 +1087,7 @@ def ollama_models():
         return jsonify({"ok": True, "models": models, "details": details,
                         "current": current_model})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc), "models": [], "current": current_model})
+        return jsonify({"ok": False, "message": plain_error(exc), "models": [], "current": current_model})
 
 
 # What the machine running Ollama has. Ollama cannot say how much graphics
@@ -1155,7 +1155,7 @@ def ollama_set_model():
         _save_raw(config_path, raw)
         return jsonify({"ok": True, "message": f"Model set to {model}"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 # ---------------------------------------------------------------------------
@@ -1180,10 +1180,11 @@ def ai_prompts():
         return jsonify({"ok": False, "message": "No database"}), 503
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
-        try:
-            text = sp.clean_text(data.get("text") or sp.DEFAULT_INSTRUCTIONS)
-        except sp.PromptError as exc:
-            return jsonify({"ok": False, "message": str(exc)}), 400
+        text = data.get("text") or sp.DEFAULT_INSTRUCTIONS
+        problem = sp.text_problem(text)
+        if problem:
+            return jsonify({"ok": False, "message": problem}), 400
+        text = sp.clean_text(text)
         pid = state.create_scoring_prompt(text, data.get("name") or "")
         if not pid:
             return jsonify({"ok": False, "message": "Could not save the prompt"}), 500
@@ -1209,10 +1210,11 @@ def ai_prompt_update(prompt_id):
     data = request.get_json(silent=True) or {}
     if not state or not state.get_scoring_prompt(prompt_id):
         return jsonify({"ok": False, "message": "That prompt doesn't exist any more."}), 404
-    try:
-        text = sp.clean_text(data.get("text") or "")
-    except sp.PromptError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
+    text = data.get("text") or ""
+    problem = sp.text_problem(text)
+    if problem:
+        return jsonify({"ok": False, "message": problem}), 400
+    text = sp.clean_text(text)
     state.update_scoring_prompt(prompt_id, text, data.get("name") or "")
     return jsonify({"ok": True})
 
@@ -1235,8 +1237,10 @@ def ai_prompt_use():
     data = request.get_json(silent=True) or {}
     try:
         sp.use(state, int(data.get("id") or 0))
-    except (sp.PromptError, TypeError, ValueError) as exc:
-        return jsonify({"ok": False, "message": str(exc) or "Bad prompt id"}), 400
+    except sp.PromptError:
+        return jsonify({"ok": False, "message": sp.PROMPT_GONE}), 400
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "message": "Choose a prompt."}), 400
     return jsonify({"ok": True, "active_label": sp.label(sp.active(state))})
 
 
@@ -1463,7 +1467,7 @@ def _pull_worker(url, model):
             _pull_state.update(running=False, done=True, status="Complete")
     except Exception as exc:
         with _pull_lock:
-            _pull_state.update(running=False, done=True, error=str(exc))
+            _pull_state.update(running=False, done=True, error=plain_error(exc))
 
 
 @config_bp.route("/config/ollama/pull", methods=["POST"])
@@ -1547,7 +1551,7 @@ def prowlarr_toggle_indexer():
             return jsonify({"ok": True, "message": f"Indexer {action}"})
         return jsonify({"ok": False, "message": "Failed to update indexer"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/test/prowlarr", methods=["POST"])
@@ -1564,7 +1568,7 @@ def test_prowlarr():
         ok     = client.test_connection()
         return jsonify({"ok": ok, "message": "Connected" if ok else "Failed"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 # The notification test lives with the places to send to: POST /config/notify/test
@@ -1688,7 +1692,7 @@ def backups_create():
         size = _human_size(os.path.getsize(zip_path))
         return jsonify({"ok": True, "message": f"Backup created: {zip_name} ({size})"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})
 
 
 @config_bp.route("/config/backups/download/<filename>", methods=["GET"])
@@ -1722,4 +1726,4 @@ def backups_delete():
         os.remove(full)
         return jsonify({"ok": True, "message": f"Deleted {filename}"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)})
+        return jsonify({"ok": False, "message": plain_error(exc)})

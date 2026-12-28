@@ -297,7 +297,9 @@ def send_now(url: str, title: str, body: str) -> tuple[bool, str]:
         with apprise.LogCapture(level=apprise.logging.DEBUG) as captured:
             ok = a.notify(title=title, body=body)
     except Exception as exc:            # any delivery failure is reported, never raised
-        return False, f"Sending failed: {exc}"
+        # Only the kind of error: its text can hold the address, token included.
+        log.warning("Notification could not be sent: %s", type(exc).__name__)
+        return False, "Sending failed. Check the details you entered and try again."
     if ok:
         return True, ""
     return False, explain_failure(captured.getvalue(), url)

@@ -39,6 +39,9 @@ ACTIVE_KEY = "scoring_prompt_active"
 MIN_CHARS, MAX_CHARS = 50, 20000
 
 
+PROMPT_GONE = "That prompt doesn't exist any more."
+
+
 class PromptError(ValueError):
     """A user-facing reason a prompt cannot be saved."""
 
@@ -59,14 +62,22 @@ def strip_format(text: str) -> str:
     return (text[:at] if at >= 0 else text).strip()
 
 
+def text_problem(text: str) -> str | None:
+    """Why these instructions cannot be saved, in words for the person, or None."""
+    length = len(strip_format(text))
+    if length < MIN_CHARS:
+        return "The instructions are too short to tell the AI how to score an indexer."
+    if length > MAX_CHARS:
+        return (f"The instructions are too long (over {MAX_CHARS:,} characters). Long "
+                "instructions leave less room for your indexers.")
+    return None
+
+
 def clean_text(text: str) -> str:
-    text = strip_format(text)
-    if len(text) < MIN_CHARS:
-        raise PromptError("The instructions are too short to tell the AI how to score an indexer.")
-    if len(text) > MAX_CHARS:
-        raise PromptError(f"The instructions are too long (over {MAX_CHARS:,} characters). Long "
-                          "instructions leave less room for your indexers.")
-    return text
+    problem = text_problem(text)
+    if problem:
+        raise PromptError(problem)
+    return strip_format(text)
 
 
 def _norm(s: str) -> str:
@@ -105,7 +116,7 @@ def active_system(state) -> tuple[str, str]:
 
 def use(state, prompt_id: int) -> None:
     if prompt_id and state.get_scoring_prompt(prompt_id) is None:
-        raise PromptError("That prompt doesn't exist any more.")
+        raise PromptError(PROMPT_GONE)
     state.set_app_state(ACTIVE_KEY, str(int(prompt_id or 0)))
 
 

@@ -14,7 +14,7 @@ import logging
 
 from flask import Blueprint, current_app, jsonify, redirect, request
 
-from ui.routes._utils import safe_error
+from ui.routes._utils import plain_error
 
 log = logging.getLogger("inspectarr")
 
@@ -125,7 +125,7 @@ def quarantine_action():
                 resumed = bool(client.resume_torrent(hash_))
             except Exception as exc:
                 return jsonify({"ok": False,
-                                "message": f"Could not resume: {safe_error(exc)}"}), 502
+                                "message": f"Could not resume: {plain_error(exc)}"}), 502
             if not resumed:
                 return jsonify({"ok": False,
                                 "message": "Torrent client refused to resume — "
@@ -139,7 +139,7 @@ def quarantine_action():
             })
             return jsonify({"ok": True, "message": f"{name} released"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
     # action == "remediate": confirm the catch — blocklist, then delete.
     try:
@@ -175,7 +175,7 @@ def quarantine_action():
             return jsonify({
                 "ok": False,
                 "message": f"Blocklist {'ok' if arr_ok else 'failed'}, but "
-                           f"delete failed: {safe_error(exc)} — still held",
+                           f"delete failed: {plain_error(exc)} — still held",
             }), 502
         if not deleted:
             return jsonify({
@@ -217,4 +217,4 @@ def quarantine_action():
             msg += " (arr blocklist failed — check the Events log)"
         return jsonify({"ok": True, "message": msg})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500

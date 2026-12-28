@@ -1,15 +1,98 @@
 """Shared helpers for route modules."""
 
-import re
+import logging
+import sqlite3
+
+import requests
+from flask import has_request_context, request
+
+from core.arrs.base import ArrClientError
+from core.config import SettingsInvalid
+from core.torrent_client import TorrentClientError
+
+log = logging.getLogger("inspectarr")
+
+_SEE_LOG = " The details are in Inspectarr's server log (docker logs inspectarr)."
+
+# First match wins, so a subclass must come before its parent (a requests
+# error is also an OSError; a connect timeout is also a ConnectionError).
+_NETWORK_PROBLEMS = (
+    (requests.exceptions.Timeout, "The service took too long to answer."),
+    (requests.exceptions.SSLError,
+     "A secure connection to the service failed. Check its certificate, and whether its "
+     "address should start with http:// instead of https://."),
+    (requests.exceptions.ConnectionError,
+     "Could not connect to the service. Check that it is running and that its address is right."),
+    (requests.exceptions.InvalidHeader,
+     "The saved key has a space or another character that is not allowed. Enter it again."),
+    ((requests.exceptions.InvalidURL, requests.exceptions.MissingSchema,
+      requests.exceptions.InvalidSchema),
+     "The service's address is not valid. It should look like http://192.168.1.100:8989."),
+    (requests.exceptions.JSONDecodeError,
+     "The service answered with something Inspectarr could not read. Check that its address is right."),
+)
+_OTHER_PROBLEMS = (
+    (SettingsInvalid, "The saved settings have a problem, so Inspectarr can't use them." + _SEE_LOG),
+    (TorrentClientError,
+     "The torrent client refused the request. Check its username and password." + _SEE_LOG),
+    (ArrClientError, "The app gave an answer Inspectarr could not use." + _SEE_LOG),
+    (sqlite3.Error, "Inspectarr's database had a problem." + _SEE_LOG),
+    (requests.exceptions.RequestException, "The request to the service failed." + _SEE_LOG),
+    (OSError, "Inspectarr could not read or write a file it needs." + _SEE_LOG),
+)
+_UNKNOWN = "Something went wrong." + _SEE_LOG
 
 
-def safe_error(exc: Exception) -> str:
+def _http_problem(status: int) -> str:
+    if status in (401, 403):
+        return "The service refused the saved key or password."
+    if status == 404:
+        return "The service answered, but not at this address. Check the address."
+    if status == 429:
+        return "The service is getting too many requests. Try again later."
+    if status >= 500:
+        return "The service had an error of its own. Check its log."
+    return "The service refused the request." + _SEE_LOG
+
+
+def _chain(exc):
+    """The exception and what caused it: the clients wrap a requests error in
+    one of their own, and the inner one says what actually happened."""
+    seen = []
+    while exc is not None and exc not in seen:
+        seen.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return seen
+
+
+def _network_problem(exc: Exception) -> str | None:
+    for link in _chain(exc):
+        if isinstance(link, requests.exceptions.HTTPError) and link.response is not None:
+            return _http_problem(link.response.status_code)
+        for kind, message in _NETWORK_PROBLEMS:
+            if isinstance(link, kind):
+                return message
+    return None
+
+
+def plain_error(exc: Exception) -> str:
+    """What to tell the person about an unexpected error; the error itself
+    goes to the server log.
+
+    Every sentence returned is written in this file. Text from the exception
+    is never included: it can hold file paths, internal addresses, or a key
+    (requests quotes a malformed key back in full).
     """
-    M-01: Return a sanitized error message safe for client display.
-    Strips filesystem paths, stack traces, and caps length.
-    """
-    msg = str(exc)
-    msg = re.sub(r'(/[^\s:]+)', '[path]', msg)       # strip Unix paths
-    msg = re.sub(r'([A-Z]:\\[^\s:]+)', '[path]', msg) # strip Windows paths
-    msg = msg.split('\n')[0]                           # first line only
-    return msg[:200]
+    where = request.endpoint if has_request_context() else "background job"
+    network = _network_problem(exc)
+    if network:
+        # A service being down is ordinary: one line, no traceback. A
+        # malformed key is named by kind only, to keep it out of the log.
+        bad_key = any(isinstance(e, requests.exceptions.InvalidHeader) for e in _chain(exc))
+        log.warning("%s: %s", where, type(exc).__name__ if bad_key else exc)
+        return network
+    log.error("%s failed", where, exc_info=exc)
+    for kind, message in _OTHER_PROBLEMS:
+        if isinstance(exc, kind):
+            return message
+    return _UNKNOWN

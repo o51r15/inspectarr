@@ -1,4 +1,5 @@
 from flask import Blueprint, render_template, current_app, jsonify, request
+from ui.routes._utils import plain_error
 
 indexers_bp = Blueprint("indexers", __name__)
 
@@ -29,7 +30,7 @@ def indexers_view(tab=None):
                 state = stats_get_state(cfg)
                 stats_rows = _build_stats_rows(cfg, state)
             except Exception as exc:
-                stats_error = str(exc)
+                stats_error = plain_error(exc)
 
             # --- LLM Logs data ---
             try:
@@ -37,7 +38,7 @@ def indexers_view(tab=None):
                 if state:
                     llm_runs = state.get_llm_scoring_runs(limit=50)
             except Exception as exc:
-                llm_error = str(exc)
+                llm_error = plain_error(exc)
 
         # --- Replacement outcomes (ROADMAP item 27) ---
         # Deliberately outside the Prowlarr block: this reads arr history,
@@ -48,7 +49,7 @@ def indexers_view(tab=None):
             if state:
                 replacement_rows = state.get_replacement_stats()
         except Exception as exc:
-            replacement_error = str(exc)
+            replacement_error = plain_error(exc)
 
     except Exception:
         enabled = False
@@ -91,7 +92,7 @@ def indexers_rescore_reorder():
     try:
         return _start_job(sync=False)
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/rescore/status", methods=["GET"])
@@ -122,7 +123,7 @@ def indexers_sync_only():
                    else "Sync to apps failed — check Prowlarr logs.",
         })
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/sync", methods=["POST"])
@@ -150,7 +151,7 @@ def indexers_sync():
                     f"{changed} indexer(s) reordered, sync failed."),
         })
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/apply-priorities", methods=["POST"])
@@ -186,7 +187,7 @@ def indexers_apply_priorities():
             "msg": f"{applied} priority change(s) applied.",
         })
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/history", methods=["GET"])
@@ -211,7 +212,7 @@ def indexers_history():
             datasets[name].append({"x": r["scored_at"], "y": r["health_score"]})
         return jsonify({"ok": True, "datasets": datasets})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/reset", methods=["POST"])
@@ -235,7 +236,7 @@ def indexers_reset():
         state.reset_indexer_stats(int(indexer_id))
         return jsonify({"ok": True, "msg": f"Stats reset for indexer {indexer_id}"})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/scoring-status", methods=["GET"])
@@ -276,7 +277,7 @@ def indexers_scoring_status():
             "next_reorder": next_reorder,
         })
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @indexers_bp.route("/indexers/trigger-scoring", methods=["POST"])
@@ -285,4 +286,4 @@ def indexers_trigger_scoring():
     try:
         return _start_job(sync=True)
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
