@@ -7,6 +7,10 @@ on:
   # `delete:` removed: this job no longer propagates deletions,
   # so firing on one spends a run to do nothing.
 
+# Pushing to Gitea uses its own token (secrets.GITEA_TOKEN), not this one.
+permissions:
+  contents: read
+
 jobs:
   mirror:
     runs-on: ubuntu-latest

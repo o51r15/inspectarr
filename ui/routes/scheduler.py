@@ -1,4 +1,6 @@
-from flask import Blueprint, current_app, request, redirect, url_for, jsonify
+from flask import Blueprint, current_app, redirect, jsonify
+
+from ui.auth import back_to_referring_page, safe_next
 
 scheduler_bp = Blueprint("scheduler", __name__)
 
@@ -57,6 +59,13 @@ def run_json():
     return jsonify({"ok": False, "message": "A scan is already running"}), 409
 
 
+def _back_with_toast(suffix: str):
+    """Back to the page the button was on, never to another site: only the
+    path of the referring page is used, and only if it is a page of ours."""
+    page = safe_next(back_to_referring_page())
+    return redirect(page.split("?")[0] + suffix)
+
+
 @scheduler_bp.route("/scheduler/toggle", methods=["POST"])
 def toggle():
     ok, running, message = _toggle()
@@ -65,10 +74,7 @@ def toggle():
                   else "?toast=Scheduler+stopped&level=info")
     else:
         suffix = "?toast=Scheduler+still+stopping+-+try+again+shortly&level=warning"
-    referrer = request.referrer or url_for("dashboard.index")
-    # Strip any existing toast params from referrer before appending new ones
-    base = referrer.split("?")[0]
-    return redirect(base + suffix)
+    return _back_with_toast(suffix)
 
 
 @scheduler_bp.route("/scheduler/run", methods=["POST"])
@@ -80,9 +86,7 @@ def run_now():
         suffix = "?toast=Scan+triggered&level=success"
     else:
         suffix = "?toast=Scan+already+running&level=warning"
-    referrer = request.referrer or url_for("dashboard.index")
-    base = referrer.split("?")[0]
-    return redirect(base + suffix)
+    return _back_with_toast(suffix)
 
 
 @scheduler_bp.route("/scheduler/status")

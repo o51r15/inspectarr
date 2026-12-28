@@ -16,6 +16,10 @@ env:
   GHCR_REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+# Read-only by default; a job that publishes asks for more itself.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
