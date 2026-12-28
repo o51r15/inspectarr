@@ -8,7 +8,7 @@ GET  /api/logs    — recent log entries with optional level filter
 import logging
 
 from flask import Blueprint, current_app, request, jsonify
-from ui.routes._utils import safe_error
+from ui.routes._utils import plain_error
 
 log = logging.getLogger("inspectarr")
 
@@ -52,7 +52,7 @@ def api_status():
             "last_run": last_run,
         })
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
 
 @api_bp.route("/api/scan", methods=["POST"])
@@ -66,7 +66,7 @@ def api_scan():
         scheduler.trigger()
         return jsonify({"ok": True, "message": "Scan triggered"})
     except Exception as exc:
-        return jsonify({"ok": False, "message": safe_error(exc)}), 500
+        return jsonify({"ok": False, "message": plain_error(exc)}), 500
 
 
 @api_bp.route("/api/logs", methods=["GET"])
@@ -183,6 +183,6 @@ def api_health():
             # A dependency-check failure is reported, not raised: the core
             # health verdict above stands on its own.
             payload["dependencies"] = []
-            payload["dependencies_error"] = safe_error(exc)
+            payload["dependencies_error"] = plain_error(exc)
 
     return jsonify(payload), (200 if healthy else 503)

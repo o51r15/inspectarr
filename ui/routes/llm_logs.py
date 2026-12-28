@@ -5,6 +5,7 @@ Shows AI scoring report (current run reasoning per indexer) and
 historical score trend data.
 """
 from flask import Blueprint, redirect, current_app, jsonify
+from ui.routes._utils import plain_error
 
 llm_logs_bp = Blueprint("llm_logs", __name__)
 
@@ -25,4 +26,4 @@ def llm_history_api(indexer_id):
         history = state.get_llm_score_history_for_indexer(indexer_id, limit=30)
         return jsonify(history)
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return jsonify({"error": plain_error(exc)}), 500

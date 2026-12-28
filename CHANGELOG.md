@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security - Error messages no longer show internal error text
+
+- When something fails, pages and API answers now say what went wrong in plain
+  words ("Could not connect to the service. Check that it is running...")
+  instead of repeating the program's own error, which could include file
+  paths, internal addresses or a badly typed key. The full error goes to the
+  server log (`docker logs inspectarr`).
+
 ### Security - A saved key is only sent to the server it was saved for
 
 - The Test buttons under Settings → Connections used the saved password or API

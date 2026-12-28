@@ -13,6 +13,7 @@ from flask import Blueprint, render_template, current_app, jsonify, request
 
 # ROADMAP item 13: the checks live in core/ so the CLI can use them too.
 from core.connections import check_all
+from ui.routes._utils import plain_error
 
 system_bp = Blueprint("system", __name__)
 
@@ -54,7 +55,7 @@ def system_status():
         storage["disk_free"]  = _fmt_bytes(usage.free)
         storage["disk_pct"]   = round(usage.used / usage.total * 100, 1) if usage.total else 0
     except Exception as exc:
-        storage["error"] = str(exc)
+        storage["error"] = plain_error(exc)
 
     return render_template("system_status.html", info=info, storage=storage)
 
@@ -71,7 +72,7 @@ def system_status_data():
         from core.config import load_config
         cfg = load_config(config_path)
     except Exception as exc:
-        return jsonify({"ok": False, "message": str(exc), "connections": []})
+        return jsonify({"ok": False, "message": plain_error(exc), "connections": []})
 
     return jsonify({"ok": True, "connections": check_all(cfg)})
 
@@ -179,7 +180,7 @@ def system_tasks():
         })
 
     except Exception as exc:
-        return render_template("system_tasks.html", tasks=[], error=str(exc),
+        return render_template("system_tasks.html", tasks=[], error=plain_error(exc),
                                status=status, retry_entries=[])
 
     # Torrents whose blocklist/delete failed and are waiting to be retried
@@ -242,4 +243,4 @@ def system_updates_check():
             "url": html_url,
         })
     except Exception as exc:
-        return jsonify({"ok": False, "message": str(exc), "current": current})
+        return jsonify({"ok": False, "message": plain_error(exc), "current": current})

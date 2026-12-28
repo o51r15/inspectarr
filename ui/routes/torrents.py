@@ -10,6 +10,7 @@ import re
 from flask import Blueprint, render_template, request, jsonify, current_app, abort
 from core.config import load_config
 from core.torrent_client import build_torrent_client, AbstractTorrentClient
+from ui.routes._utils import plain_error
 
 _HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
@@ -41,7 +42,7 @@ def torrents():
             name for name in cat_map.keys() if name
         )
     except Exception as exc:
-        error = str(exc)
+        error = plain_error(exc)
 
     # Server-side pagination
     try:
@@ -89,7 +90,7 @@ def torrent_detail(hash: str):
         # Filter out tier-separator tracker entries (url starts with ** or is blank)
         trackers = [t for t in trackers if t.get("url", "").startswith("http")]
     except Exception as exc:
-        error = str(exc)
+        error = plain_error(exc)
     return render_template(
         "torrent_detail.html",
         torrent=torrent,
@@ -116,7 +117,7 @@ def set_category():
         ok = client.set_torrent_category(hash, category)
         return jsonify({"ok": ok, "msg": "Category updated" if ok else "qBittorrent rejected the request"})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @torrents_bp.route("/torrents/pause", methods=["POST"])
@@ -130,7 +131,7 @@ def pause():
         ok = client.pause_torrent(hash)
         return jsonify({"ok": ok, "msg": "Paused" if ok else "Pause failed"})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @torrents_bp.route("/torrents/resume", methods=["POST"])
@@ -144,7 +145,7 @@ def resume():
         ok = client.resume_torrent(hash)
         return jsonify({"ok": ok, "msg": "Resumed" if ok else "Resume failed"})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 
 
 @torrents_bp.route("/torrents/delete", methods=["POST"])
@@ -158,4 +159,4 @@ def delete():
         ok = client.delete_torrent(hash, delete_files=True)
         return jsonify({"ok": ok, "msg": "Deleted" if ok else "Delete failed"})
     except Exception as exc:
-        return jsonify({"ok": False, "msg": str(exc)}), 500
+        return jsonify({"ok": False, "msg": plain_error(exc)}), 500
