@@ -208,7 +208,7 @@ def _browser_form_post() -> bool:
     return ctype in ("application/x-www-form-urlencoded", "multipart/form-data")
 
 
-def _back_to_referring_page() -> str:
+def back_to_referring_page() -> str:
     """The page the form was on, if it was on this site; otherwise home."""
     ref = urlparse(request.headers.get("Referer") or "")
     if ref.netloc and ref.netloc != request.host:
@@ -216,7 +216,7 @@ def _back_to_referring_page() -> str:
     return ref.path + (f"?{ref.query}" if ref.query else "") if ref.path else "/"
 
 
-def _safe_next(target: str | None) -> str:
+def safe_next(target: str | None) -> str:
     """Only paths on this site: no scheme, no host, no //evil.example.
 
     Browsers treat a backslash like a slash and silently drop tabs and
@@ -266,11 +266,11 @@ def check_auth(config_path: str):
 
     if _wants_page():
         nxt = request.full_path if request.query_string else path
-        return redirect(url_for("auth.login", next=_safe_next(nxt)))
+        return redirect(url_for("auth.login", next=safe_next(nxt)))
     if _browser_form_post():
         # The session ended while the page was open. What was typed is lost
         # either way; a sign-in page and the way back beat a screen of JSON.
-        return redirect(url_for("auth.login", next=_safe_next(_back_to_referring_page())), 303)
+        return redirect(url_for("auth.login", next=safe_next(back_to_referring_page())), 303)
     return jsonify({"ok": False, "message": "Sign in to Inspectarr first.",
                     "signed_in": False}), 401
 
@@ -352,7 +352,7 @@ def _migrate_password(config_path: str, plaintext: str) -> None:
 
 def _render_login(error: str = "", status: int = 200, username: str = ""):
     return render_template("login.html", error=error, username=username,
-                           next=_safe_next(request.values.get("next")),
+                           next=safe_next(request.values.get("next")),
                            signed_out=request.args.get("signed_out") == "1",
                            csrf=csrf_token()), status
 
@@ -361,7 +361,7 @@ def _render_login(error: str = "", status: int = 200, username: str = ""):
 def login():
     config_path = current_app.config["CONFIG_PATH"]
     auth = read_auth_block(config_path)
-    nxt = _safe_next(request.values.get("next"))
+    nxt = safe_next(request.values.get("next"))
     if not auth.get("enabled"):
         return redirect(nxt)
     if not str(auth.get("password") or ""):

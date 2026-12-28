@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security - Redirects stay on this site; build jobs are read-only by default
+
+- `POST /scheduler/run` and `/scheduler/toggle` send you back to the page you
+  came from only when it is one of Inspectarr's own. The buttons in the app
+  use other addresses and are not affected.
+- The GitHub test and mirror jobs run with read-only access to the repository.
+
 ### Security - Error messages no longer show internal error text
 
 - When something fails, pages and API answers now say what went wrong in plain

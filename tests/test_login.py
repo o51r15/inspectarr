@@ -89,9 +89,9 @@ def test_next_only_goes_to_this_site(app, auth_on):
 
 def test_backslash_tricks_stay_on_this_site():
     from urllib.parse import urlparse
-    from ui.auth import _safe_next
+    from ui.auth import safe_next
     for raw in ("/\\evil.example", "/\\/evil.example", "\\/evil.example"):
-        out = _safe_next(raw)
+        out = safe_next(raw)
         assert out.startswith("/") and not out.startswith("//"), repr(raw)
         assert not urlparse(out).netloc, repr(raw)
 
