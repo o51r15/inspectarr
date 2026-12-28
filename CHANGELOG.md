@@ -7,20 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-### Security - Redirects stay on this site; build jobs are read-only by default
+## [v3.0.1] - 2026-12-28
 
-- `POST /scheduler/run` and `/scheduler/toggle` send you back to the page you
-  came from only when it is one of Inspectarr's own. The buttons in the app
-  use other addresses and are not affected.
-- The GitHub test and mirror jobs run with read-only access to the repository.
-
-### Security - Error messages no longer show internal error text
-
-- When something fails, pages and API answers now say what went wrong in plain
-  words ("Could not connect to the service. Check that it is running...")
-  instead of repeating the program's own error, which could include file
-  paths, internal addresses or a badly typed key. The full error goes to the
-  server log (`docker logs inspectarr`).
+Security fixes, and quieter Prowlarr outages. Nothing to do when upgrading; one
+thing changes: moving a service to a new address means typing its password or
+API key again.
 
 ### Security - A saved key is only sent to the server it was saved for
 
@@ -32,6 +23,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   editor and for an uploaded file: **when you move a service to a new address,
   type its password or API key again in the same save.** In the text editor and
   uploads this also covers the ntfy, Gotify and email notification places.
+
+### Security - Error messages no longer show internal error text
+
+- When something fails, pages and API answers now say what went wrong in plain
+  words ("Could not connect to the service. Check that it is running...")
+  instead of repeating the program's own error, which could include file
+  paths, internal addresses or a badly typed key. The full error goes to the
+  server log (`docker logs inspectarr`).
+
+### Security - Redirects stay on this site; build jobs are read-only by default
+
+- `POST /scheduler/run` and `/scheduler/toggle` send you back to the page you
+  came from only when it is one of Inspectarr's own. The buttons in the app
+  use other addresses and are not affected.
+- The GitHub test and mirror jobs run with read-only access to the repository.
 
 ### Fixed - Short Prowlarr outages no longer show up as errors
 
