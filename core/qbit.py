@@ -53,8 +53,11 @@ class QBittorrentClient(AbstractTorrentClient):
             data={"username": self.username, "password": self.password},
             timeout=10,
         )
+        # Up to 5.1: 200 with "Ok." or "Fails.". From 5.2: 204 with no body, or 401.
+        if resp.status_code == 401:
+            raise QBittorrentError("Login rejected: 401 Unauthorized")
         resp.raise_for_status()
-        if resp.text.strip().lower() not in ("ok.", "ok"):
+        if resp.status_code != 204 and resp.text.strip().lower() not in ("ok.", "ok"):
             raise QBittorrentError(f"Login rejected: {resp.text.strip()!r}")
         self._authenticated = True
 
