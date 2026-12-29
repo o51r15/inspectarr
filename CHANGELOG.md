@@ -7,6 +7,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v3.0.2] - 2026-12-29
+
+Inspectarr can sign in to qBittorrent 5.2 and later again. Nothing to do when
+upgrading.
+
+### Fixed - Signing in to qBittorrent 5.2 and later
+
+- qBittorrent 5.2 changed how it answers a sign-in, and Inspectarr took the new
+  "success" answer for a refusal: the Test button failed and scans stopped,
+  even with the right password. Both the old and the new answers are understood
+  now. Tested with qBittorrent 5.0.4 and 5.3.2.
+  ([#43](https://github.com/o51r15/inspectarr/issues/43), thanks to Beadanza)
+- With a wrong password, a scan stops after one try on these versions too.
+  Trying again for every rule could get Inspectarr's address banned by
+  qBittorrent, which allows five wrong passwords by default.
+
 ## [v3.0.1] - 2026-12-28
 
 Security fixes, and quieter Prowlarr outages. Nothing to do when upgrading; one
