@@ -32,6 +32,10 @@ from urllib.parse import quote, urlparse
 
 log = logging.getLogger("inspectarr")
 
+# Apprise logs whole messages and addresses, tokens included, and the web server
+# prints every library's log. Keep Apprise's to itself; send_now reads it directly.
+logging.getLogger("apprise").propagate = False
+
 # --- what can be sent ----------------------------------------------------------
 # (key, label). Keys are what the settings store; "action", "quarantine",
 # "error", "dry_run" and "startup" are the same keys notify_on always used.
@@ -219,6 +223,14 @@ def describe(service: str, fields: dict) -> str:
     url = str(fields.get("url") or "")
     scheme = url.split("://", 1)[0] if "://" in url else ""
     return f"Apprise address ({scheme}://…)" if scheme else "Apprise address"
+
+
+def log_name(service: str, fields: dict) -> str:
+    """describe() for the server log, without the ntfy topic: anyone who knows
+    the topic can read its messages."""
+    if service == "ntfy":
+        return "ntfy"
+    return describe(service, fields)
 
 
 def subscribe_link(service: str, fields: dict) -> str | None:

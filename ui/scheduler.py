@@ -87,6 +87,10 @@ class Scheduler:
         # Persists the most recent flagged torrent across clean scans and restarts.
         # Never reset to None when a clean scan runs — only updated when flagged > 0.
         self.last_detection: Optional[dict] = None
+        # A scan this object arranges for itself when the schedule is off.
+        self._follow_up: Optional[threading.Timer] = None
+        self._empty_looks = 0                  # scans in a row that left something unseen
+        self._notice_waiting = False           # a webhook came in during a scan
         # Prowlarr briefly down (nightly backup, an update): warn, don't alarm.
         self._prowlarr_outages = ProwlarrOutages()
 
@@ -139,22 +143,106 @@ class Scheduler:
         with self._lock:
             self.running  = False
             self.next_run = None
+            if self._follow_up is not None:
+                self._follow_up.cancel()
+                self._follow_up = None
 
-    def trigger(self) -> bool:
+    def trigger(self, new_grab: bool = False) -> bool:
         """
         Fire an immediate one-shot scan (non-blocking).
         Returns False if a scan is already in flight (BUG-12).
         L-06: set _scanning under lock BEFORE starting thread to close
         the TOCTOU gap that allowed double-trigger.
+
+        new_grab=True (webhooks): the wait between extra looks starts from the
+        beginning again, and when a scan is already running another one follows
+        it, since that one may have listed the torrents before this arrived.
         """
         with self._lock:
+            if new_grab:
+                self._empty_looks = 0
             if self._scanning:
+                self._notice_waiting = self._notice_waiting or new_grab
                 return False
             self._scanning = True
         t = threading.Thread(target=lambda: self._execute_scan(is_first=False, already_claimed=True),
                              daemon=True, name="inspectarr-manual")
         t.start()
         return True
+
+    # ------------------------------------------------------------------
+    # Follow-up scans, for when the schedule is off
+    # ------------------------------------------------------------------
+
+    FOLLOW_UP_MIN_S, FOLLOW_UP_MAX_S = 60, 3600
+
+    def _arrange_follow_up(self, stats: Optional[dict]) -> None:
+        """
+        Arrange the next look if something is still open and no schedule will
+        do it. With "check on a schedule" off, scans only start when Sonarr or
+        Radarr reports a grab, so a torrent whose file list was not there yet,
+        a retry or a hold's timer could wait for hours until the next grab.
+        """
+        if stats is None:
+            stats = {"client_down": True}            # the scan itself failed
+        with self._lock:
+            notice, self._notice_waiting = self._notice_waiting, False
+        if self.running and self._is_polling_enabled():
+            return
+        try:
+            if self._state.get_app_state("scheduler_paused") == "1":
+                return
+        except Exception:
+            pass
+        waits = [self.FOLLOW_UP_MIN_S] if notice else []
+        limits = self._follow_up_settings()
+        # Only with webhooks on. Without them and without a schedule, scans
+        # are started by hand, and that choice is left alone.
+        if limits.pop("webhooks", False) and (stats.get("no_file_list") or stats.get("client_down")):
+            # 2, 4, 8... minutes, then hourly.
+            waits.append(120 * 2 ** min(self._empty_looks, 10))
+            self._empty_looks += 1
+        else:
+            self._empty_looks = 0
+        try:
+            due = self._state.next_due(**limits)
+        except Exception as exc:
+            log.warning("Could not check for waiting retries and timers: %s", exc)
+            due = None
+        if due:
+            left = (datetime.fromisoformat(due) - datetime.now(timezone.utc)).total_seconds()
+            # Overdue right after a scan means that scan tried it and failed.
+            waits.append(left if left > 0 else 300)
+        if waits:
+            self._start_timer(int(max(self.FOLLOW_UP_MIN_S, min(min(waits), self.FOLLOW_UP_MAX_S))))
+
+    def resume_follow_ups(self) -> None:
+        """At start-up, when no loop runs: with webhooks on, one look at what
+        arrived while the app was off; and whatever the last run left open."""
+        if self._state is not None:
+            self._arrange_follow_up(None)
+
+    def _follow_up_settings(self) -> dict:
+        try:
+            from core.config import load_config
+            cfg = load_config(self.config_path)
+            # Watching only: retries and blocklists wait, so no scan for them.
+            acting = not cfg.dry_run and cfg.remediation.operating_mode != "monitor"
+            return {"webhooks": cfg.scanning.webhooks.enabled,
+                    "retries": acting and cfg.retry.enabled,
+                    "max_attempts": cfg.retry.max_attempts, "blocklists": acting}
+        except Exception:
+            return {}
+
+    def _start_timer(self, seconds: int) -> None:
+        with self._lock:
+            if self._follow_up is not None:
+                self._follow_up.cancel()
+            self._follow_up = threading.Timer(seconds, self.trigger)
+            self._follow_up.daemon = True
+            self._follow_up.name = "inspectarr-follow-up"
+            self._follow_up.start()
+        log.info("Something is still open; looking again in %d min", max(1, round(seconds / 60)))
 
     def is_scanning(self) -> bool:
         with self._lock:
@@ -289,6 +377,7 @@ class Scheduler:
             # same torrent is re-evaluated, and so a release takes effect
             # promptly rather than waiting a full extra cycle.
             try:
+                scanner.process_pending_blocklists()
                 scanner.process_quarantine_timeouts()
                 scanner.process_replacement_watches()
             except Exception as exc:
@@ -361,6 +450,7 @@ class Scheduler:
             self._maybe_auto_manage(scored)
         # Check if a periodic log summary is due.
         self._maybe_summary()
+        self._arrange_follow_up(stats)
 
     def _maybe_auto_manage(self, scored=None):
         """

@@ -2,7 +2,7 @@ import logging
 import re
 
 from .llm_client import narrate
-from .notify_targets import describe, send_now, wants
+from .notify_targets import describe, log_name, send_now, wants
 import requests
 
 log = logging.getLogger("inspectarr")
@@ -62,7 +62,7 @@ class Notifier:
             ok, problem = send_now(t["url"], title, message)
             self._target_status(t, ok, problem)
             if not ok:
-                log.warning(f"Notification to {describe(t['service'], t['fields'])} failed: {problem}")
+                log.warning(f"Notification to {log_name(t['service'], t['fields'])} failed: {problem}")
                 problems.append(f"{describe(t['service'], t['fields'])}: {problem}")
         if len(problems) == len(chosen):
             self._record(event, title, message, "failed", "; ".join(problems))

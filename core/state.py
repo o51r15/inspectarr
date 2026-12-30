@@ -520,6 +520,88 @@ class StateManager:
             log.warning(f"clear_quarantine_expiry failed: {exc}")
             return False
 
+    # Why a hold ended when nobody decided anything about the release.
+    VANISHED = "torrent no longer present in the client"
+    WATCH_ONLY = "let go because Watch only holds nothing"
+
+    def is_decided(self, hash: str) -> bool:
+        """
+        True once a hold on this torrent was released or kept paused, by a
+        person or by the release timer they set. A hash names exact contents,
+        so the answer stays right for as long as the torrent exists; without
+        this the next scan found the same files and held it all over again.
+        """
+        try:
+            with self._lock, self._conn() as conn:
+                row = conn.execute(
+                    "SELECT 1 FROM quarantine WHERE hash = ? "
+                    "AND status IN ('released', 'kept') "
+                    "AND COALESCE(resolution, '') NOT IN (?, ?)",
+                    (hash, self.VANISHED, self.WATCH_ONLY)).fetchone()
+            return row is not None
+        except Exception as exc:
+            log.warning(f"is_decided failed for {hash}: {exc}")
+            return False
+
+    # ------------------------------------------------------------------
+    # pending_blocklists -- deleted while the arr was down, still to be
+    # blocklisted there. Kept apart from retry_queue on purpose: a retry owns
+    # its torrent and makes the scan skip it, but this torrent is gone, and if
+    # it comes back it must be checked like any other.
+    # ------------------------------------------------------------------
+
+    BLOCKLIST_GIVE_UP = timedelta(days=7)
+
+    def queue_blocklist(self, hash: str, torrent_name: str, arr_app: str, reason: str) -> None:
+        """Try this blocklist again later: after 5, 10, 20... minutes, at most 6 hours apart."""
+        now = _now_dt()
+        with self._lock, self._conn() as conn:
+            row = conn.execute("SELECT attempts, created_at FROM pending_blocklists WHERE hash = ?",
+                               (hash,)).fetchone()
+            attempts = (row["attempts"] + 1) if row else 1
+            wait = min(5 * 2 ** min(attempts - 1, 10), 360)
+            conn.execute(
+                "INSERT OR REPLACE INTO pending_blocklists "
+                "(hash, torrent_name, arr_app, attempts, created_at, next_attempt, last_error) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (hash, torrent_name, arr_app, attempts, row["created_at"] if row else now.isoformat(),
+                 (now + timedelta(minutes=wait)).isoformat(), reason))
+            conn.commit()
+
+    def get_due_blocklists(self) -> list[dict]:
+        with self._lock, self._conn() as conn:
+            rows = conn.execute("SELECT * FROM pending_blocklists WHERE next_attempt <= ? "
+                                "ORDER BY created_at", (_now_iso(),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_pending_blocklists(self) -> int:
+        with self._lock, self._conn() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM pending_blocklists").fetchone()[0])
+
+    def finish_blocklist(self, hash: str, done: bool) -> None:
+        """Take it off the list; `done` also corrects what was recorded for the deletion."""
+        with self._lock, self._conn() as conn:
+            conn.execute("DELETE FROM pending_blocklists WHERE hash = ?", (hash,))
+            if done:
+                conn.execute("UPDATE processed_hashes SET arr_success = 1 WHERE hash = ?", (hash,))
+            conn.commit()
+
+    def next_due(self, retries: bool = True, max_attempts: int = 10,
+                 blocklists: bool = True) -> str | None:
+        """When the next open item (retry, hold with a timer, blocklist to
+        finish) wants a scan. None when nothing is waiting."""
+        with self._lock, self._conn() as conn:
+            found = [conn.execute("SELECT MIN(expires_at) FROM quarantine WHERE status = 'held' "
+                                  "AND expires_at IS NOT NULL").fetchone()[0]]
+            if blocklists:
+                found.append(conn.execute(
+                    "SELECT MIN(next_attempt) FROM pending_blocklists").fetchone()[0])
+            if retries:
+                found.append(conn.execute(
+                    "SELECT MIN(next_attempt) FROM retry_queue WHERE resolved = 0 AND attempt_count < ?",
+                    (max_attempts,)).fetchone()[0])
+        return min((f for f in found if f), default=None)
+
     def has_active_quarantine(self, hash: str) -> bool:
         """
         True while a torrent is held.
@@ -1498,6 +1580,17 @@ class StateManager:
                     data       TEXT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pending_blocklists (
+                    hash         TEXT PRIMARY KEY,
+                    torrent_name TEXT,
+                    arr_app      TEXT NOT NULL,
+                    attempts     INTEGER NOT NULL,
+                    created_at   TEXT NOT NULL,
+                    next_attempt TEXT NOT NULL,
+                    last_error   TEXT
+                )
+            """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_events_time ON events (timestamp)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_events_level ON events (level, id)")
             conn.commit()
@@ -1614,21 +1707,6 @@ class StateManager:
     # ------------------------------------------------------------------
     # processed_hashes
     # ------------------------------------------------------------------
-
-    def is_processed(self, hash: str) -> bool:
-        """
-        True if this hash was previously actioned (deleted or dry_run with
-        dry_run still active). dry_run records are NOT skipped once dry_run
-        is turned off — they re-evaluate on the next scan.
-        """
-        with self._lock, self._conn() as conn:
-            row = conn.execute(
-                "SELECT action FROM processed_hashes WHERE hash = ?", (hash,)
-            ).fetchone()
-        if row is None:
-            return False
-        # "dry_run" and "failed" are re-eligible; only "deleted" is terminal
-        return row["action"] == "deleted"
 
     def record_action(
         self, hash: str, torrent_name: str, category: str,

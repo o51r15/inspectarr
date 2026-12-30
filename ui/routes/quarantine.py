@@ -108,8 +108,7 @@ def quarantine_action():
                 # Gone from the client entirely. Resolving as "released"
                 # would claim we resumed something that no longer exists.
                 state.resolve_quarantine(
-                    hash_, "released",
-                    "torrent no longer present in the client")
+                    hash_, "released", state.VANISHED)
                 state.write_log({
                     "level": "WARNING", "event": "quarantine_vanished",
                     "inspection_id": entry.get("inspection_id"),
@@ -156,12 +155,13 @@ def quarantine_action():
             })
         from core.scanner import (ARR_CLIENT_REMOVING_ROUTES,
                                   _build_arr_client, clear_from_client)
-        arr_ok, arr_route = False, "error"
+        arr_ok, arr_route, arr_error = False, "error", None
         app_name = entry.get("arr_app") or "sonarr"
         try:
             arr_ok, arr_route = _build_arr_client(
                 app_name, cfg).blocklist_with_route(hash_)
         except Exception as exc:
+            arr_error = exc
             log.warning(f"Quarantine remediate: arr blocklist failed: {exc}")
 
         deleted = False
@@ -186,6 +186,8 @@ def quarantine_action():
         # Only now is the hold genuinely resolved.
         state.record_action(hash_, name, entry.get("category"),
                             entry.get("rule_name"), "deleted", arr_ok, True)
+        if arr_error:
+            state.queue_blocklist(hash_, name, app_name, str(arr_error))
         state.resolve_quarantine(
             hash_, "remediated",
             f"remediated by user (blocklist {'ok' if arr_ok else 'failed'})")
@@ -214,7 +216,8 @@ def quarantine_action():
 
         msg = f"{name} deleted"
         if not arr_ok:
-            msg += " (arr blocklist failed — check the Events log)"
+            msg += (f". {app_name.capitalize()} could not be reached; it will be "
+                    f"blocklisted there when it answers again")
         return jsonify({"ok": True, "message": msg})
     except Exception as exc:
         return jsonify({"ok": False, "message": plain_error(exc)}), 500

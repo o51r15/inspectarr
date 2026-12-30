@@ -1,5 +1,9 @@
 """
-core/transmission.py — Transmission RPC client (v4.x JSON-RPC 2.0).
+core/transmission.py — Transmission RPC client.
+
+Transmission 4.1 introduced JSON-RPC 2.0 with snake_case names. Older versions
+(3.x and 4.0) only know the previous protocol: torrent-get, hashString. This
+client is written in the new names and translates for an older server.
 
 Implements AbstractTorrentClient for Transmission.
 
@@ -14,6 +18,8 @@ Reference: https://github.com/transmission/transmission/blob/main/docs/rpc-spec.
 """
 
 import logging
+import re
+
 import requests
 
 from .torrent_client import AbstractTorrentClient, TorrentClientError
@@ -37,9 +43,28 @@ _STATUS_MAP = {
 }
 
 
+def _to_old(method: str, arguments: dict | None) -> dict:
+    """A request in the protocol of Transmission 4.0 and earlier: torrent-get,
+    delete-local-data, and torrent fields in camelCase."""
+    args = {k.replace("_", "-"): v for k, v in (arguments or {}).items()}
+    if method == "torrent_get" and "fields" in args:
+        args["fields"] = [re.sub(r"_([a-z])", lambda m: m[1].upper(), f) for f in args["fields"]]
+    return {"method": method.replace("_", "-"), "arguments": args}
+
+
+def _to_snake(value):
+    """An older server's answer with every key renamed: hashString -> hash_string."""
+    if isinstance(value, dict):
+        return {re.sub(r"(?<=[a-z0-9])([A-Z])", lambda m: "_" + m[1].lower(), k).replace("-", "_"):
+                _to_snake(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_to_snake(v) for v in value]
+    return value
+
+
 class TransmissionClient(AbstractTorrentClient):
     """
-    Thin wrapper around Transmission's JSON-RPC 2.0 API.
+    Thin wrapper around Transmission's RPC API, 3.0 and newer.
     Handles CSRF token (X-Transmission-Session-Id) automatically.
     """
 
@@ -63,6 +88,7 @@ class TransmissionClient(AbstractTorrentClient):
         if username:
             self.session.auth = (username, password)
         self._csrf_token: str = ""
+        self._old_protocol = False        # set once a server answers in it
 
     # ------------------------------------------------------------------
     # Low-level RPC
@@ -70,17 +96,30 @@ class TransmissionClient(AbstractTorrentClient):
 
     def _rpc(self, method: str, arguments: dict | None = None) -> dict:
         """
-        Send a JSON-RPC 2.0 request.  Handles 409 CSRF automatically.
-        Returns the 'result' object from the response.
+        Call one RPC method, in whichever protocol the server speaks.
+        Returns the 'result' object, always with the new (snake_case) names.
         """
-        payload = {
-            "jsonrpc": "2.0",
-            "method": method,
-            "id": 1,
-        }
-        if arguments:
-            payload["params"] = arguments
+        if not self._old_protocol:
+            payload = {"jsonrpc": "2.0", "method": method, "id": 1}
+            if arguments:
+                payload["params"] = arguments
+            body = self._send(payload)
+            if "jsonrpc" in body:
+                if "error" in body:
+                    err = body["error"]
+                    raise TransmissionError(f"RPC error: {err.get('message', err)}")
+                return body.get("result") or {}
+            if not isinstance(body.get("result"), str):
+                raise TransmissionError("The answer is not from Transmission; check the address")
+            self._old_protocol = True
 
+        body = self._send(_to_old(method, arguments))
+        if body.get("result") != "success":
+            raise TransmissionError(f"RPC error: {body.get('result')}")
+        return _to_snake(body.get("arguments") or {})
+
+    def _send(self, payload: dict) -> dict:
+        """POST one request, handling the CSRF token (409) and a refusal."""
         resp = self._do_post(payload)
 
         # 409 = need CSRF token
@@ -98,14 +137,9 @@ class TransmissionClient(AbstractTorrentClient):
         resp.raise_for_status()
 
         body = resp.json()
-
-        # JSON-RPC 2.0 error
-        if "error" in body:
-            err = body["error"]
-            msg = err.get("message", str(err))
-            raise TransmissionError(f"RPC error: {msg}")
-
-        return body.get("result", {})
+        if not isinstance(body, dict):
+            raise TransmissionError("The answer is not from Transmission; check the address")
+        return body
 
     def _do_post(self, payload: dict) -> requests.Response:
         headers = {}

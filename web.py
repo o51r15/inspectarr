@@ -365,6 +365,7 @@ def main():
     else:
         print("Scheduler is OFF at startup (scheduler_autostart: false) — "
               "start it from Overview.")
+        app.config["SCHEDULER"].resume_follow_ups()
 
     # Calibration runs carry on after a restart, and new models are noticed.
     if app.config.get("CAL_RUNNER"):
@@ -393,7 +394,7 @@ def main():
     try:
         from waitress import serve
         print("Server: waitress (production)")
-        serve(app, host="0.0.0.0", port=port, threads=4)
+        serve(app, host="0.0.0.0", port=port, threads=8)
     except ImportError:
         print("WARNING: waitress not installed — using Flask dev server (not recommended for production)")
         app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

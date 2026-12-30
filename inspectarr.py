@@ -143,6 +143,7 @@ def _run_periodic_sweeps(scanner) -> None:
     apart -- they already had, which is how the one-shot path ended up never
     advancing a replacement watch.
     """
+    scanner.process_pending_blocklists()
     scanner.process_quarantine_timeouts()
     scanner.process_replacement_watches()
 

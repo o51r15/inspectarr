@@ -61,7 +61,8 @@ touching anything, so you can check your rules before letting it act.
 - Severity grading decides what each catch leads to: record it, hold it, or remove it
 - A review queue for held releases, with **Release**, **Keep paused** and **Delete**, and an
   optional time limit
-- Removal blocks the release in Sonarr, Radarr or Lidarr, and retries if one of them is unreachable
+- Removal blocks the release in Sonarr, Radarr or Lidarr, and does so later if one of them is unreachable
+- A release you let go stays let go; a removed one that comes back is checked again
 - A full record of every catch: which files, which check, how it was graded and what was done
 - Replacement tracking: after a removal, whether the \*arr found a good copy and from which indexer
 
@@ -251,7 +252,8 @@ for that indexer.
 
 Indexers are reordered on a schedule you choose (once a day by default) or straight away with
 **Rescore & reorder**. Pin an indexer to keep it where it is. You can also have Inspectarr switch
-off an indexer that stays below a health threshold, and try it again after a cooldown.
+off an indexer that stays below a health threshold, and try it again after a cooldown. It never
+switches off most of them at once: that points to your connection, not to the indexers.
 
 Every share, multiplier and threshold can be changed under **Settings → Indexer health**. See the
 [wiki](https://github.com/o51r15/inspectarr/wiki/Prowlarr-Indexer-Scoring) for the details.
@@ -302,7 +304,7 @@ python3 inspectarr.py --config /path     # import an old config.yaml on first st
 
 ## Requirements
 
-- **A download client:** qBittorrent 4 or 5 (Web UI on), Transmission (RPC on) or Deluge (Web UI on)
+- **A download client:** qBittorrent 4 or 5 (Web UI on), Transmission 3 or 4 (RPC on) or Deluge (Web UI on)
 - **At least one of:** Sonarr v4, Radarr v3, Lidarr v2
 - **Prowlarr** *(optional)*: for indexer scoring and knowing which indexer served each release
 - **Ollama** *(optional)*: for AI scoring

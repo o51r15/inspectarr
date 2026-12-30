@@ -5,8 +5,6 @@ The event log used to be a JSON Lines file; it is now a table written by
 StateManager.write_log. The download still produces JSON Lines, one event per
 line, so anything that read the old file can read the download.
 """
-import json
-import time
 from datetime import datetime
 
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, url_for
@@ -14,6 +12,7 @@ from flask import Blueprint, Response, current_app, jsonify, redirect, render_te
 logs_bp = Blueprint("logs", __name__)
 
 PAGE_SIZE = 100
+LIVE_LIMIT = 200
 LEVELS = ["ALL", "ACTION", "ERROR", "WARNING", "DRY_RUN", "INFO", "DEBUG"]
 
 
@@ -82,47 +81,21 @@ def logs_download():
                              f'attachment; filename="inspectarr-events-{stamp}.jsonl"'})
 
 
-@logs_bp.route("/logs/stream")
-def logs_stream():
-    """SSE endpoint -- streams new events as they are recorded."""
-    from ui.auth import session_guard
+@logs_bp.route("/logs/after")
+def logs_after():
+    """Events newer than ?id=, for the live view, which asks every few seconds.
+    Without an id: no events, only where to start from.
+
+    This replaced a stream that kept one web worker busy per open tab: four
+    tabs stopped the whole app, webhooks included."""
     state = _state()
-    level_filter = _level()
-    still_signed_in = session_guard()
-
-    def generate():
-        # M-04: cap SSE connection lifetime to prevent DoS from idle connections
-        MAX_IDLE_SECONDS = 1800  # 30 min without activity -> close
-        RECHECK_SECONDS = 5      # sign-in ended (expired, password changed): stop
-        idle_seconds = 0
-        next_check = time.monotonic() + RECHECK_SECONDS
-        last_id = state.last_event_id()           # only events from now on
-        while idle_seconds < MAX_IDLE_SECONDS:
-            if time.monotonic() >= next_check:
-                if not still_signed_in():
-                    # The browser reconnects, is refused, and logs.js then
-                    # sends it to the sign-in page.
-                    return
-                next_check = time.monotonic() + RECHECK_SECONDS
-            try:
-                new = state.events_after(last_id, level_filter)
-                for event_id, entry in new:
-                    last_id = event_id
-                    yield f"data: {json.dumps(entry)}\n\n"
-                if new:
-                    idle_seconds = 0
-                else:
-                    time.sleep(1)
-                    idle_seconds += 1
-                    yield ": heartbeat\n\n"
-            except GeneratorExit:
-                return
-            except Exception:
-                time.sleep(2)
-                idle_seconds += 2
-                yield ": heartbeat\n\n"
-        # Connection timed out -- client JS can reconnect automatically
-        yield "event: timeout\ndata: {}\n\n"
-
-    return Response(generate(), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    newest = state.last_event_id()          # read first, so nothing falls in between
+    try:
+        after = int(request.args.get("id", ""))
+    except ValueError:
+        after = -1
+    if not 0 <= after <= newest:
+        return jsonify({"entries": [], "last_id": newest})
+    new = state.events_after(after, _level(), LIVE_LIMIT)
+    last = new[-1][0] if len(new) == LIVE_LIMIT else newest
+    return jsonify({"entries": [entry for _, entry in new], "last_id": last})

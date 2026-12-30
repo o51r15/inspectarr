@@ -84,6 +84,12 @@ class _State:
     def reset_consecutive_low(self, iid):
         self.low[iid] = 0
 
+    def get_error_state(self, key):
+        return None
+
+    def set_error_state(self, key, value):
+        pass
+
     def mark_auto_disabled(self, iid):
         self.auto[iid] = {"disabled_by_auto": True}
 
