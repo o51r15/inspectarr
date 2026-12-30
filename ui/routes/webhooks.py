@@ -45,11 +45,11 @@ def _delayed_scan(config_path: str, delay: int, event_data: dict):
 
     scheduler = current_app.config.get("SCHEDULER") if current_app else None
     if scheduler:
-        ok = scheduler.trigger()
+        ok = scheduler.trigger(new_grab=True)
         if ok:
             log.info(f"Webhook-triggered scan started ({source})")
         else:
-            log.info(f"Webhook scan skipped — another scan already in progress ({source})")
+            log.info(f"A scan is already running; another follows it ({source})")
     else:
         # Fallback: run scanner directly
         try:

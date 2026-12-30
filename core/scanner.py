@@ -144,6 +144,57 @@ class Scanner:
         for entry in due:
             self._process_one_retry(entry)
 
+    def process_pending_blocklists(self) -> int:
+        """
+        Finish blocklisting releases that were deleted while their arr was
+        down. Returns how many are done. Without this the arr never heard the
+        release was bad and could grab it again.
+        """
+        due = self.state.get_due_blocklists()
+        if not due:
+            return 0
+        mode = getattr(self.config.remediation, "operating_mode", sev.DEFAULT_MODE) or sev.DEFAULT_MODE
+        if self.config.dry_run or mode == sev.MODE_MONITOR:
+            return 0                    # watching only: they wait, nothing is lost
+        done = 0
+        for entry in due:
+            h, name, app = entry["hash"], entry["torrent_name"] or entry["hash"], entry["arr_app"]
+            try:
+                ok, route = _build_arr_client(app, self.config).blocklist_with_route(h)
+                if not ok:
+                    raise RuntimeError(f"{app} did not accept it")
+            except Exception as exc:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(entry["created_at"])
+                if age < self.state.BLOCKLIST_GIVE_UP:
+                    self.state.queue_blocklist(h, name, app, str(exc))
+                    self.log.warning(f"  Still can't blocklist in {app}: {name} ({exc})")
+                    continue
+                self.state.finish_blocklist(h, done=False)
+                self.state.write_log({
+                    "level": "ERROR", "event": "blocklist_given_up", "torrent_name": name,
+                    "hash": h, "arr": app, "reason": str(exc)})
+                self.notifier.notify_error(
+                    f"Never blocklisted in {app}: {name}",
+                    f"It was deleted, but {app} could not be reached for a week and may grab it again.")
+                continue
+            if route == "untracked":
+                # The arr answered: it never had this release (added by hand,
+                # or its history was cleared). Nothing to block, and not
+                # recorded as blocked.
+                self.state.finish_blocklist(h, done=False)
+                self.state.write_log({
+                    "level": "INFO", "event": "blocklist_not_needed", "torrent_name": name,
+                    "hash": h, "arr": app, "reason": f"{app} does not know this release"})
+                self.log.info(f"  Nothing to blocklist: {app} does not know {name}")
+                continue
+            self.state.finish_blocklist(h, done=True)
+            self.state.write_log({
+                "level": "ACTION", "event": "blocklisted_later", "torrent_name": name,
+                "hash": h, "arr": app, "attempts": entry["attempts"]})
+            self.log.info(f"  Blocklisted in {app}, now that it answers again: {name}")
+            done += 1
+        return done
+
     def process_quarantine_timeouts(self) -> int:
         """
         Resolve holds whose timeout has elapsed. Returns how many were acted on.
@@ -210,13 +261,16 @@ class Scanner:
                     f"instead of deleting")
                 action = "release"
 
+        # Undone by Watch only is not the same as somebody (or the timer they
+        # set) letting it go: that one is judged again in another mode.
+        why = (self.state.WATCH_ONLY if mode == sev.MODE_MONITOR else "quarantine timeout elapsed")
         self.log.info(f"Quarantine: {len(expired)} hold(s) expired — {action}")
         handled = 0
         for entry in expired:
             # Per-entry isolation: one unreachable torrent must not stop the
             # rest of the queue from being processed.
             try:
-                if self._expire_one(entry, action):
+                if self._expire_one(entry, action, why):
                     handled += 1
             except Exception as exc:
                 self.log.error(
@@ -224,7 +278,8 @@ class Scanner:
                     f"{entry.get('torrent_name')}: {exc}")
         return handled
 
-    def _expire_one(self, entry: dict, action: str) -> bool:
+    def _expire_one(self, entry: dict, action: str,
+                    why: str = "quarantine timeout elapsed") -> bool:
         h = entry.get("hash")
         name = entry.get("torrent_name") or h
 
@@ -239,8 +294,7 @@ class Scanner:
             # text records whether the resume actually worked.
             self.state.resolve_quarantine(
                 h, "released",
-                "quarantine timeout elapsed"
-                + ("" if ok else " (resume failed)"))
+                why if ok or why == self.state.WATCH_ONLY else why + " (resume failed)")
             self.state.write_log({
                 "level": "ACTION", "event": "quarantine_timeout_released",
                 "inspection_id": entry.get("inspection_id"),
@@ -250,12 +304,12 @@ class Scanner:
             return True
 
         # action == "remediate"
-        arr_ok, arr_route = False, "error"
+        arr_ok, arr_route, arr_error = False, "error", None
+        arr_app = entry.get("arr_app") or "sonarr"
         try:
-            arr_ok, arr_route = _build_arr_client(
-                entry.get("arr_app") or "sonarr", self.config
-            ).blocklist_with_route(h)
+            arr_ok, arr_route = _build_arr_client(arr_app, self.config).blocklist_with_route(h)
         except Exception as exc:
+            arr_error = str(exc)
             self.log.warning(f"  Blocklist failed for {name}: {exc}")
         try:
             deleted, _how = clear_from_client(
@@ -273,6 +327,8 @@ class Scanner:
 
         self.state.record_action(h, name, entry.get("category"),
                                  entry.get("rule_name"), "deleted", arr_ok, True)
+        if arr_error:
+            self.state.queue_blocklist(h, name, arr_app, arr_error)
         self.state.resolve_quarantine(
             h, "remediated",
             f"quarantine timeout elapsed (blocklist "
@@ -299,7 +355,14 @@ class Scanner:
             "flagged": 0,
             "actioned": 0,
             "last_flagged": None,
+            # Torrents that can't be judged yet: the client has no file list
+            # for them (a magnet still finding its peers). The scheduler uses
+            # this to look again when nothing else would.
+            "no_file_list": 0,
+            "client_down": False,
         }
+        self._no_file_list: set[str] = set()
+        self._acted_on: set[str] = set()
         # Track unique torrent hashes seen this scan so a torrent matched by
         # more than one rule on the same category isn't counted multiple times.
         checked_hashes: set[str] = set()
@@ -308,6 +371,7 @@ class Scanner:
             try:
                 torrents = self.qbit.get_torrents_by_category(rule.category)
             except TorrentClientError as exc:
+                stats["client_down"] = True
                 # The client is not answering at all, and the client layer has
                 # already retried through a short outage before giving up. Every
                 # remaining rule would fail the same way, so stop the scan here
@@ -390,6 +454,7 @@ class Scanner:
                         stats["actioned"] += 1
 
         stats["torrents_checked"] = len(checked_hashes)
+        stats["no_file_list"] = len(self._no_file_list)
         self.state.write_log({
             "level": "INFO", "event": "scan_complete", **stats
         })
@@ -407,8 +472,16 @@ class Scanner:
         h    = torrent["hash"]
         name = torrent.get("name", h)
 
-        if self.state.is_processed(h):
-            self.log.debug(f"  Skip (already actioned): {name}")
+        # Only within this scan: two rules can list the same category, and the
+        # second list may be older than the first rule's deletion. A deleted
+        # torrent that shows up in a later scan has come back, and is checked
+        # like any other.
+        if h in getattr(self, "_acted_on", ()):
+            self.log.debug(f"  Skip (already actioned this scan): {name}")
+            return False, False
+
+        if self.state.is_decided(h):
+            self.log.debug(f"  Skip (released or kept paused earlier): {name}")
             return False, False
 
         if self.config.retry.enabled and self.state.has_active_retry(h):
@@ -423,6 +496,12 @@ class Scanner:
             files = self.qbit.get_torrent_files(h)
         except Exception as exc:
             self.log.warning(f"  Could not get files for {name}: {exc}")
+            return False, False
+
+        if not files:
+            self.log.info(f"  No file list yet, will look again: {name}")
+            if hasattr(self, "_no_file_list"):
+                self._no_file_list.add(h)
             return False, False
 
         flagged, findings = evaluate_rule(rule, files)
@@ -734,6 +813,7 @@ class Scanner:
         arr_client  = _build_arr_client(rule.app, self.config)
         arr_success = False
         arr_route   = "error"
+        arr_error   = None
 
         # Step 0 — grab attribution BEFORE blocklisting.
         # Must happen before the arr blocklist call because blocklisting adds a
@@ -764,7 +844,7 @@ class Scanner:
             if arr_success:
                 self.log.info(f"  Blocklisted in {rule.app}: {name}")
         except Exception as exc:
-            reason = str(exc)
+            reason = arr_error = str(exc)
             self.log.error(f"  Arr blocklist failed ({rule.app}): {reason}")
             self.state.write_log({
                 "level": "ERROR", "event": "arr_failure",
@@ -850,6 +930,11 @@ class Scanner:
         self.state.record_action(hash, name, rule.category, rule.name,
                                   "deleted", arr_success, qbit_ok)
         self.state.resolve_retry(hash)
+        if hasattr(self, "_acted_on"):
+            self._acted_on.add(hash)
+        if arr_error:
+            # Deleted, but the arr was down and doesn't know. Tell it later.
+            self.state.queue_blocklist(hash, name, rule.app, arr_error)
         self._record_inspection(
             inspection_id, findings, hash, name, rule,
             action="deleted", arr_success=arr_success, client_success=qbit_ok,

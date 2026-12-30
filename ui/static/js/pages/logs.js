@@ -1,10 +1,12 @@
-/* logs.js — System > Events: live stream (SSE) and clearing the log. */
+/* logs.js — System > Events: live view and clearing the log. */
 "use strict";
 
 (function () {
   const TONES = { ACTION: "ok", ERROR: "danger", WARNING: "warn", DRY_RUN: "violet", DEBUG: "neutral" };
   const tbody = document.getElementById("log-tbody");
-  let source = null;
+  let timer = null;
+  let lastId = null;         // newest event already shown
+  let busy = false;
   let paused = false;
 
   function el(tag, cls, text) {
@@ -50,31 +52,28 @@
     btn.setAttribute("aria-pressed", String(on));
   }
 
-  Actions["toggle-live"] = () => {
-    if (source) { source.close(); source = null; setLive(false); return; }
+  /* Ask for newer events every two seconds while the tab is visible. If the
+     session ends, core.js sees the 401 and goes to the sign-in page. */
+  async function ask() {
     const level = document.getElementById("level-filter").value;
-    source = new EventSource("/logs/stream?level=" + encodeURIComponent(level));
+    const r = await api("/logs/after?level=" + encodeURIComponent(level) + (lastId === null ? "" : "&id=" + lastId));
+    if (!timer) return;                             // switched off while waiting
+    if (!Array.isArray(r.entries)) { setLive(true, "Reconnecting…"); return; }
     setLive(true);
-    source.onmessage = (e) => {
-      setLive(true);
-      if (paused) return;
-      let entry;
-      try { entry = JSON.parse(e.data); } catch (_) { return; }
-      tbody.insertBefore(row(entry), tbody.firstChild);
-      while (tbody.children.length > 200) tbody.removeChild(tbody.lastChild);
-    };
-    source.onerror = () => {
-      if (source && source.readyState === EventSource.CLOSED) {
-        // The browser gave up (it does that on a 401, e.g. when the session
-        // has ended), so this is not a reconnect. Ask once with fetch():
-        // if it is the session, core.js sends you to sign in and back.
-        source = null;
-        setLive(false);
-        fetch("/api/status").catch(() => {});
-        return;
-      }
-      setLive(true, "Reconnecting…");      // a dropped connection: it retries by itself
-    };
+    lastId = r.last_id;
+    r.entries.forEach((entry) => tbody.insertBefore(row(entry), tbody.firstChild));
+    while (tbody.children.length > 200) tbody.removeChild(tbody.lastChild);
+  }
+
+  Actions["toggle-live"] = () => {
+    if (timer) { clearInterval(timer); timer = null; lastId = null; setLive(false); return; }
+    timer = setInterval(() => {
+      if (paused || busy || document.visibilityState !== "visible") return;
+      busy = true;
+      ask().finally(() => { busy = false; });
+    }, 2000);
+    setLive(true);
+    ask();
   };
 
   Actions["clear-log"] = async () => {

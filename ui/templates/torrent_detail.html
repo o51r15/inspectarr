@@ -87,8 +87,8 @@
           <tr>
             <td class="text-xs text-muted break-all">{{ tr.url }}</td>
             <td>{{ badge(st[0], st[1]) }}</td>
-            <td class="num hide-sm text-muted">{{ tr.num_seeds if tr.num_seeds >= 0 else '—' }}</td>
-            <td class="num hide-sm text-muted">{{ tr.num_peers if tr.num_peers >= 0 else '—' }}</td>
+            <td class="num hide-sm text-muted">{{ tr.num_seeds if (tr.num_seeds|default(-1)) >= 0 else '—' }}</td>
+            <td class="num hide-sm text-muted">{{ tr.num_peers if (tr.num_peers|default(-1)) >= 0 else '—' }}</td>
             <td class="hide-sm text-xs text-muted">{{ tr.msg or '—' }}</td>
           </tr>
         {% endfor %}

@@ -274,40 +274,6 @@ def test_fetch_and_scripts_still_get_json_401(app, auth_on):
     assert c.post("/api/scan", data={}, headers=HTML_FORM).status_code == 401      # /api/ never
 
 
-def test_an_open_live_stream_notices_when_the_sign_in_ends(app, config_path, signed_in):
-    """The stream re-checks the sign-in it started with (ui.auth.session_guard)."""
-    from flask import session
-    from werkzeug.security import generate_password_hash
-    from ui.auth import session_guard
-    with signed_in.session_transaction() as s:
-        values = dict(s)
-    with app.test_request_context("/logs/stream"):
-        session.update(values)
-        still_signed_in = session_guard()
-    assert still_signed_in()
-    data = read_config(config_path)
-    data["web"]["auth"]["password"] = generate_password_hash("another-pass")
-    write_config(config_path, data)
-    assert not still_signed_in()                         # password changed: stop
-    data["web"]["auth"]["enabled"] = False
-    write_config(config_path, data)
-    assert still_signed_in()                             # sign-in switched off: fine
-
-
-def test_an_open_live_stream_stops_when_the_session_runs_out(app, signed_in):
-    from flask import session
-    from ui.auth import session_guard
-    with signed_in.session_transaction() as s:
-        values = dict(s)
-    values["exp"] = time.time() + 0.2
-    with app.test_request_context("/logs/stream"):
-        session.update(values)
-        still_signed_in = session_guard()
-    assert still_signed_in()
-    time.sleep(0.3)
-    assert not still_signed_in()
-
-
 def test_nothing_is_saved_by_the_redirected_post(app, auth_on, config_path):
     before = read_config(config_path)
     app.test_client().post("/config/save", data={"edit_mode": "yaml", "raw_yaml": "x: 1"},

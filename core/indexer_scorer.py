@@ -346,8 +346,9 @@ class IndexerScorer:
         """
         am = self.cfg.auto_manage
         if not am.enabled:
-            return {"disabled": [], "re_enabled": []}
+            return {"disabled": [], "re_enabled": [], "held_back": 0}
 
+        held_back = self._too_many_at_once(scored, am.disable_threshold)
         disabled = []
         re_enabled = []
 
@@ -382,8 +383,7 @@ class IndexerScorer:
             # borderline indexers under the line. Disabling needs the rules'
             # own score below it too; ordering still uses the AI's score.
             rule = s.get("rule_score")
-            ai_only_low = (s.get("ai_scored") and rule is not None
-                           and s["health_score"] < am.disable_threshold <= rule)
+            ai_only_low = self._ai_only_low(s, am.disable_threshold)
             if ai_only_low:
                 log.info(
                     f"Indexer '{s['name']}': the AI scored it {s['health_score']}, below "
@@ -391,6 +391,8 @@ class IndexerScorer:
                     f"not counted toward disabling it")
 
             if s["health_score"] < am.disable_threshold and not ai_only_low:
+                if held_back:
+                    continue        # not counted either: this pass proves nothing
                 if ams.get("disabled_by_auto"):
                     # Already off by our own hand. Counting further low runs
                     # measures nothing -- it cannot be disabled twice, and the
@@ -479,7 +481,40 @@ class IndexerScorer:
                             f"(auto_manage.cooldown_hours = {am.cooldown_hours})"
                         )
 
-        return {"disabled": disabled, "re_enabled": re_enabled}
+        return {"disabled": disabled, "re_enabled": re_enabled, "held_back": held_back}
+
+    HELD_BACK_KEY = "auto_manage_held_back"
+
+    @staticmethod
+    def _ai_only_low(s: dict, threshold: float) -> bool:
+        """Low by the AI's score but not by the rules' own: never disabled for that."""
+        rule = s.get("rule_score")
+        return bool(s.get("ai_scored") and rule is not None
+                    and s["health_score"] < threshold <= rule)
+
+    def _too_many_at_once(self, scored: list[dict], threshold: float) -> int:
+        """
+        How many indexers are low, when that is more than half of the ones in
+        use; otherwise 0. When the internet connection drops, Prowlarr pauses
+        every indexer and all the scores fall together. Switching them all off
+        for a day would be far worse than the outage, so nothing is disabled
+        on such a pass. It also means the last indexer is never disabled.
+        """
+        in_use = [s for s in scored if s["health_score"] is not None and not s.get("ignored")
+                  and s.get("has_enough_data", True) and s.get("enabled", True)]
+        low = [s for s in in_use if s["health_score"] < threshold
+               and not self._ai_only_low(s, threshold)]
+        if len(low) * 2 <= len(in_use):
+            self.state.set_error_state(self.HELD_BACK_KEY, None)
+            return 0
+        if not self.state.get_error_state(self.HELD_BACK_KEY):      # say it once, not every scan
+            self.state.set_error_state(self.HELD_BACK_KEY, "1")
+            reason = (f"{len(low)} of {len(in_use)} indexers are below {threshold:g} at the same time. "
+                      f"That is usually the internet connection or the threshold, not the indexers, "
+                      f"so none were disabled.")
+            log.warning(f"Auto-disable held back: {reason}")
+            self.state.write_log({"level": "WARNING", "event": "auto_manage_held_back", "reason": reason})
+        return len(low)
 
     # ------------------------------------------------------------------
     # AI scoring overlay

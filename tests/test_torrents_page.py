@@ -28,6 +28,13 @@ def test_detail_page(client, with_torrent):
     assert "Stalled" in html
 
 
+def test_detail_page_when_a_tracker_has_no_seed_count(client, with_torrent):
+    # Transmission and Deluge don't report one; the page used to crash.
+    with_torrent.get_torrent_trackers = lambda h: [{"url": "http://t/announce", "status": 2, "msg": ""}]
+    r = client.get(f"/torrents/{HASH}")
+    assert r.status_code == 200 and "http://t/announce" in r.get_data(as_text=True)
+
+
 def test_detail_rejects_bad_hash(client):
     assert client.get("/torrents/not-a-hash").status_code == 400
 

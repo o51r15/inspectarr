@@ -5,7 +5,65 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
-## [Unreleased]
+## [v3.0.3] - 2026-12-29
+
+Fixes for the most serious problems found in a full check of the code. Nothing
+to do when upgrading, unless you have shared a server log (see Security).
+
+### Fixed - A release you let go stays let go
+
+- **Release** and **Keep paused** held only until the next scan, which found the
+  same files and held the torrent again, with a new notification each time. The
+  same happened when the release timer let one go. A decision is now remembered
+  for that torrent.
+
+### Fixed - Bad releases that slipped past
+
+- A deleted torrent that was added again was never checked again. It is now
+  checked, and removed, like any other.
+- When Sonarr, Radarr or Lidarr was down while a torrent was deleted, the
+  release was never blocked there and could be grabbed again. It is now blocked
+  once the app answers, for up to a week; after that you get an error notice.
+- With **Check on a schedule** off, a torrent whose file list wasn't there yet
+  at the first look (common with magnet links), a retry, and a hold's timer all
+  waited for the next grab, sometimes for hours. Inspectarr now arranges its own
+  next look, after 2 minutes at first and hourly at most. It also looks again
+  when a grab is reported during a scan, and once at start-up. This applies when
+  instant checks are on; if you only ever scan by hand, nothing extra runs
+  except for retries, blocks still to finish and hold timers.
+
+### Fixed - Transmission 4.0 and older
+
+- Nothing worked with Transmission before 4.1, although the Test button said it
+  did. Both protocols are supported now, and Test fails if the address answers
+  but isn't Transmission.
+- A torrent's page showed an error with Transmission or Deluge as soon as it
+  had a tracker.
+
+### Fixed - Auto-disable could switch off every indexer
+
+- If the internet connection dropped, all indexer scores fell together and
+  auto-disable could switch off all of them for a day. When more than half of
+  the indexers in use are low at the same time, none are disabled and the event
+  log says why. The last indexer is never disabled.
+
+### Fixed - Four open Events pages could freeze the app
+
+- Live updates kept one connection busy per open page. With four, nothing else
+  was answered: no pages, no webhooks, no health check. Live updates now ask
+  for new events every two seconds instead.
+
+### Security - Notification keys no longer appear in the server log
+
+- Sending a notification wrote the whole message to `docker logs inspectarr`,
+  including the Pushover, Telegram or Discord keys, or the ntfy topic. This
+  happened at every log level, since v2.1.0. The notification library's own log
+  is now kept out of the server log; a failed send is still explained in plain
+  words.
+- A notification address that could not be read was logged as typed, and a
+  failed ntfy message was logged with its topic. Neither is logged now.
+- **If you have shared a log from v2.1.0 to v3.0.2**, replace the key it shows
+  (or make a new ntfy topic) after upgrading.
 
 ## [v3.0.2] - 2026-12-29
 

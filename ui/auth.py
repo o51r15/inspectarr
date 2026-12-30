@@ -109,27 +109,6 @@ def _signed_in(auth: dict) -> bool:
     return _session_valid(auth, session.get("user"), session.get("exp"), session.get("fp"))
 
 
-def session_guard():
-    """For a response that stays open (the live event stream): a function
-    that says whether this request's sign-in still holds. The sign-in is
-    only checked when a request starts, so without this an open stream would
-    keep going after the session ran out or the password was changed."""
-    config_path = current_app.config["CONFIG_PATH"]
-    secret_key = current_app.secret_key
-    user, exp, fp = session.get("user"), session.get("exp"), session.get("fp")
-
-    def still_signed_in() -> bool:
-        try:
-            auth = _auth_settings(config_path)
-        except SettingsUnreadable:
-            return False                                   # fail closed, like check_auth
-        if not auth.get("enabled", False):
-            return True
-        return _session_valid(auth, user, exp, fp, secret_key)
-
-    return still_signed_in
-
-
 # --- API keys -------------------------------------------------------------------
 
 def _state():
