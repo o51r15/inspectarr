@@ -44,6 +44,10 @@ SAME_POINTS = 2.0            # or about the same score...
 FASTER = 0.7                 # ...and at least 30% faster
 
 
+class ServerGone(Exception):
+    """Ollama can't be reached: the model being measured is not to blame."""
+
+
 class Interrupted(Exception):
     """Pause or Cancel was pressed while a model was being calibrated.
 
@@ -120,6 +124,7 @@ class CalibrationRunner:
         self.progress = {}          # what the page shows while a model runs
         self.last_result = None
         self._last_new_check = 0.0
+        self._server_lost = {}      # (run_id, position) -> times Ollama went away during it
 
     # --- lifecycle --------------------------------------------------------------
     def start(self) -> None:
@@ -188,6 +193,45 @@ class CalibrationRunner:
         if what:
             raise Interrupted(what)
 
+    # --- when Ollama goes away ----------------------------------------------------
+    TRY_AGAIN = timedelta(minutes=10)
+    GIVE_UP_AFTER = 3
+
+    def _measure(self, run: dict, item: dict, work) -> dict | None:
+        """
+        work() -> a result, with Ollama checked around it. A result earned
+        while the server went away says nothing about the model, so it is not
+        used: the run waits and this model is done again. None means Ollama
+        went away during this same model GIVE_UP_AFTER times.
+        """
+        from . import llm_client, ollama_models
+        if not ollama_models.server_answers(run["ollama_url"]):
+            raise ServerGone
+        before = llm_client.connection_failures
+        result = work()
+        if result.get("passed") or result.get("complete"):
+            return result
+        if llm_client.connection_failures == before and ollama_models.server_answers(run["ollama_url"]):
+            return result
+        key = (run["id"], item["position"])
+        self._server_lost[key] = self._server_lost.get(key, 0) + 1
+        if self._server_lost[key] < self.GIVE_UP_AFTER:
+            raise ServerGone
+        return None
+
+    LOST_NOTE = "Ollama stopped answering each time this model was tested"
+
+    def _wait_for_server(self, run_id: int) -> None:
+        when = datetime.now(timezone.utc) + self.TRY_AGAIN
+        self.state.postpone_calibration_run(
+            run_id, when.isoformat(), "Ollama can't be reached. Trying again every 10 minutes.")
+        log.warning("Calibration: Ollama can't be reached; the run waits and tries again in 10 minutes")
+
+    def _broken(self, run_id: int) -> None:
+        log.exception(f"Calibration run {run_id} stopped by an unexpected error")
+        self.state.set_calibration_run(
+            run_id, "cancelled", note="Stopped by an unexpected error; the server log has the details")
+
     # --- the work ------------------------------------------------------------------
     def step(self) -> bool:
         """Run the next due run to completion (or interruption). True if it did work."""
@@ -225,13 +269,17 @@ class CalibrationRunner:
                                  "done": 0, "total": 0, "position": item["position"] + 1, "of": total}
                 try:
                     with ai_turn("calibration", model, wait=None):
-                        result = calibrate(url, model, n, progress=progress)
+                        result = self._measure(
+                            run, item, lambda: calibrate(url, model, n, progress=progress))
                         active = self._ollama().get("model")
                         if model != active:
                             unload(url, model)
                 except Interrupted:
                     self.state.set_calibration_item(run_id, item["position"], "queued")
                     raise
+                if result is None:           # nothing learned: an earlier result stays
+                    self.state.set_calibration_item(run_id, item["position"], "failed", note=self.LOST_NOTE)
+                    continue
                 digest = None
                 try:
                     from .ollama_registry import local_digest
@@ -254,6 +302,10 @@ class CalibrationRunner:
                 self.state.set_calibration_run(run_id, "paused", note="Paused")
             else:
                 self.state.set_calibration_run(run_id, "cancelled", note="Cancelled")
+        except ServerGone:
+            self._wait_for_server(run_id)
+        except Exception:
+            self._broken(run_id)
         finally:
             self.progress = {}
 
@@ -292,9 +344,13 @@ class CalibrationRunner:
                                  "done": 0, "total": 1, "position": item["position"] + 1, "of": total}
                 with ai_turn("prompt test", model, wait=None):
                     self._check(run_id)
-                    r = run_quality_test(url, model, 900, ctx, think=think, prompt=system)
+                    r = self._measure(run, item, lambda: run_quality_test(
+                        url, model, 900, ctx, think=think, prompt=system))
                     if model != self._ollama().get("model"):
                         unload(url, model)
+                if r is None:
+                    self.state.set_calibration_item(run_id, item["position"], "failed", note=self.LOST_NOTE)
+                    continue
                 self.state.save_prompt_test(prompt["id"], prompt["revision"], model, url,
                                             r.get("score"), r.get("complete", False), r.get("detail", ""))
                 self.state.set_calibration_item(run_id, item["position"],
@@ -306,6 +362,10 @@ class CalibrationRunner:
                 self._request.pop(run_id, None)
             self.state.set_calibration_run(run_id, "paused" if str(why) == "pause" else "cancelled",
                                            note="Paused" if str(why) == "pause" else "Cancelled")
+        except ServerGone:
+            self._wait_for_server(run_id)
+        except Exception:
+            self._broken(run_id)
         finally:
             self.progress = {}
 

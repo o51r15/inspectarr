@@ -36,14 +36,6 @@ def quarantine_page():
     return redirect("/activity/review", code=301)
 
 
-@quarantine_bp.route("/quarantine/data")
-def quarantine_data():
-    state = current_app.config.get("STATE")
-    if not state:
-        return jsonify({"ok": False, "held": []})
-    return jsonify({"ok": True, "held": state.get_quarantine("held")})
-
-
 def _still_in_client(client, hash_) -> bool | None:
     """
     Is this torrent still known to the torrent client?

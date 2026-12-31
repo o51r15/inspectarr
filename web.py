@@ -290,6 +290,12 @@ def create_app(config_path: str) -> Flask:
     def enforce_auth():
         return check_auth(config_path)
 
+    from ui.routes._utils import refuse_malformed
+    app.before_request(refuse_malformed)         # after the sign-in check
+
+    from core.torrent_client import state_group
+    app.jinja_env.filters["state_group"] = state_group
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(config_bp)

@@ -249,7 +249,7 @@ input:focus, select:focus, textarea:focus {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 textarea { font-family: var(--font-mono); font-size: var(--fs-xs); resize: vertical; }
-select.select-sm { width: auto; min-height: 30px; padding: 3px 8px; font-size: var(--fs-xs); }
+select.select-sm { width: auto; max-width: 100%; min-height: 30px; padding: 3px 8px; font-size: var(--fs-xs); }
 a.link-plain { color: var(--text); }
 a.link-plain:hover { color: var(--accent); }
 input[type=checkbox], input[type=radio] { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -273,7 +273,9 @@ input[type=checkbox], input[type=radio] { width: 16px; height: 16px; accent-colo
    Tables
    ====================================================================== */
 
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; position: relative; }   /* relative: keeps screen-reader-only text inside */
+/* Long category names fold instead of widening the page. */
+.wrap-badges .badge { white-space: normal; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 thead th {
   text-align: left;

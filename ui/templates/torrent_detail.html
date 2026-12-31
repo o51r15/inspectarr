@@ -20,7 +20,7 @@
         <h2 class="text-lg font-semibold break-all">{{ torrent.name }}</h2>
         <p class="mono text-xs text-dim mt-4 break-all">{{ torrent.hash }}</p>
       </div>
-      <div class="flex gap-8 items-center">
+      <div class="flex flex-wrap gap-8 items-center min-w-0 wrap-badges">
         {{ torrent_state(torrent.state) }}
         {{ badge(torrent.category or 'no category', 'info' if torrent.category else 'neutral') }}
       </div>

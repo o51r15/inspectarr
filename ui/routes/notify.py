@@ -6,11 +6,10 @@ by these endpoints, not by the Settings form. Secret fields never go back to
 the browser: a place is shown by a safe description (notify_targets.describe).
 """
 import logging
-import threading
 
 from flask import Blueprint, Response, current_app, jsonify, request
 
-from core import config_store
+from core import config_store, settings_store
 from core import notify_targets as nt
 
 log = logging.getLogger("inspectarr")
@@ -19,7 +18,7 @@ notify_bp = Blueprint("notify", __name__)
 TEST_TITLE = "Inspectarr test message"
 TEST_BODY = ("If you can read this, Inspectarr can reach you here. You'll get a message "
              "when it catches a bad release.")
-_write_lock = threading.Lock()          # one config write at a time from this page
+_write_lock = settings_store.EDITING           # one settings change at a time, app-wide
 
 
 def _config_path() -> str:

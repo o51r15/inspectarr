@@ -146,15 +146,15 @@ def test_events_page_shows_events_from_the_database(client, app):
                                "torrent_name": "Some.Release.S01E01"})
     html = client.get("/system/events").get_data(as_text=True)
     assert "Some.Release.S01E01" in html
-    data = client.get("/logs/data?level=ACTION").get_json()
-    assert data["total"] >= 1 and data["entries"][0]["torrent_name"] == "Some.Release.S01E01"
+    data = client.get("/api/logs?level=ACTION").get_json()
+    assert data["total"] >= 1 and data["entries"][-1]["torrent_name"] == "Some.Release.S01E01"
 
 
 def test_warnings_can_be_filtered(client, app):
     _app_state(app).write_log({"level": "WARNING", "event": "slow_indexer"})
     html = client.get("/system/events?level=WARNING").get_data(as_text=True)
     assert "slow_indexer" in html
-    assert client.get("/logs/data?level=WARNING").get_json()["entries"][0]["event"] == "slow_indexer"
+    assert client.get("/api/logs?level=WARNING").get_json()["entries"][-1]["event"] == "slow_indexer"
 
 
 def test_export_is_json_lines_oldest_first(client, app):

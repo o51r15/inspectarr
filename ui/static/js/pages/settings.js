@@ -240,13 +240,76 @@
   }
   document.getElementById('config-form').addEventListener('input', markDirty);
   document.getElementById('config-form').addEventListener('change', markDirty);
-  // Clear dirty flag on submit so the warning doesn't fire during navigation
-  ['config-form', 'file-form'].forEach(id => {
-    const f = document.getElementById(id);
-    if (f) f.addEventListener('submit', () => {
-      window.removeEventListener('beforeunload', beforeUnloadHandler);
-    });
+  const fileForm = document.getElementById('file-form');
+  if (fileForm) fileForm.addEventListener('submit', () => {
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
   });
+
+  // ---- Saving ----
+  // In the background, so a refused save leaves every tab as it was typed.
+  const configForm = document.getElementById('config-form');
+
+  function showSaveError(message) {
+    const box = document.getElementById('save-error');
+    box.textContent = message;
+    box.hidden = false;
+    box.scrollIntoView({block: 'center'});
+    showToast(message, 'error');
+  }
+
+  // A file type or pattern typed without pressing "+ Add" is meant to count.
+  function addWhatIsTyped() {
+    document.querySelectorAll('[id^="rule_ext_input_"]').forEach(i => addExt(Number(i.id.split('_').pop())));
+    document.querySelectorAll('[id^="rule_pat_input_"]').forEach(i => addPattern(Number(i.id.split('_').pop())));
+  }
+  document.addEventListener('keydown', (e) => {
+    const m = e.key === 'Enter' && (e.target.id || '').match(/^rule_(ext|pat)_input_(\d+)$/);
+    if (!m) return;
+    e.preventDefault();                       // Enter adds it instead of saving the page
+    (m[1] === 'ext' ? addExt : addPattern)(Number(m[2]));
+  });
+
+  configForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    addWhatIsTyped();
+    const button = savebar.querySelector('button[type="submit"]');
+    button.disabled = true;
+    let answer;
+    try {
+      const res = await fetch(configForm.action, {
+        method: 'POST', headers: {'Accept': 'application/json'},
+        body: new URLSearchParams(new FormData(configForm)),
+      });
+      answer = await res.json();
+    } catch (_) {
+      answer = {ok: false, message: 'Not saved: Inspectarr did not answer. Your changes are still here.'};
+    }
+    button.disabled = false;
+    if (!answer.ok) { showSaveError(answer.message || 'Not saved.'); return; }
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
+    window.location.href = '/config?toast=Configuration+saved&level=success' + window.location.hash;
+  });
+
+  // A value outside its range on a tab that isn't open: the browser refuses to
+  // save but can't point at a hidden field, so nothing seemed to happen.
+  // Open that tab first; the browser's own message then has a place to show.
+  let showingInvalid = false;
+  configForm.addEventListener('invalid', (e) => {
+    if (showingInvalid || e.target.offsetParent) return;
+    e.preventDefault();
+    showingInvalid = true;
+    const pane = e.target.closest('.settings-pane');
+    if (pane) window.location.hash = pane.dataset.pane;
+    for (let d = e.target.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    setTimeout(() => {
+      if (!e.target.offsetParent && !document.getElementById('settings-root').classList.contains('show-advanced')) toggleAdvanced();
+      const label = (e.target.labels && e.target.labels[0] || {}).textContent || e.target.name;
+      showToast('Not saved. ' + label.trim() + ': ' + e.target.validationMessage, 'error');
+      e.target.reportValidity();
+      showingInvalid = false;
+    }, 50);
+  }, true);
+
   function beforeUnloadHandler(e) {
     if (savebar.classList.contains('dirty')) { e.preventDefault(); e.returnValue = ''; }
   }
@@ -318,7 +381,7 @@
   function addRule() {
     if (!qbitConnected) return;
     const idx = ruleIndex++;
-    const catOpts = qbitCategories.map(c => `<option value="${c}">${c}</option>`).join('');
+    const catOpts = qbitCategories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     const card = document.createElement('div');
     card.className = 'rule-card';
     card.id = `rule-${idx}`;
@@ -375,7 +438,7 @@
       </div>
       <div class="form-group">
         <label>Bad Filename Patterns (regex)</label>
-        <input type="hidden" name="rule_patterns_${idx}" id="rule_pat_hidden_${idx}" value="">
+        <input type="hidden" name="rule_patterns_json_${idx}" id="rule_pat_hidden_${idx}" value="[]">
         <div class="input-with-btn">
           <input type="text" id="rule_pat_input_${idx}" placeholder="e.g. sample\\." class="mw-200">
           <button type="button" class="btn btn-ghost btn-sm" data-action="call" data-fn="addPattern" data-args="[${idx}]">+ Add</button>
@@ -425,10 +488,10 @@
     const tags   = document.getElementById(`rule_pat_tags_${idx}`);
     const val = input.value.trim();
     if (!val) return;
-    const cur = hidden.value ? hidden.value.split(',') : [];
+    const cur = JSON.parse(hidden.value || '[]');
     if (cur.includes(val)) { input.value = ''; return; }
     cur.push(val);
-    hidden.value = cur.join(',');
+    hidden.value = JSON.stringify(cur);
     const span = document.createElement('span');
     span.className = 'ext-tag';
     span.setAttribute('data-pattern', val);
@@ -443,7 +506,7 @@
     const span   = btn.closest('.ext-tag');
     const val    = span.getAttribute('data-pattern');
     const hidden = document.getElementById(`rule_pat_hidden_${idx}`);
-    hidden.value = hidden.value.split(',').filter(p => p && p !== val).join(',');
+    hidden.value = JSON.stringify(JSON.parse(hidden.value || '[]').filter(p => p !== val));
     span.remove();
     markDirty();
   }

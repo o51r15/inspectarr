@@ -14,6 +14,11 @@ from tests.conftest import read_config, write_config
 URL = "http://192.168.1.125:11434"
 
 
+@pytest.fixture(autouse=True)
+def ollama_is_there(monkeypatch):
+    monkeypatch.setattr("core.ollama_models.server_answers", lambda url: True)
+
+
 def _server(config_path, **ollama):
     data = read_config(config_path)
     data["prowlarr"]["ollama"].update({"enabled": True, "url": URL, **ollama})

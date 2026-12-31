@@ -63,7 +63,8 @@ def api_scan():
         if not scheduler:
             return jsonify({"ok": False, "message": "Scheduler not initialized"}), 503
 
-        scheduler.trigger()
+        if not scheduler.trigger():
+            return jsonify({"ok": False, "message": "A scan is already running"}), 409
         return jsonify({"ok": True, "message": "Scan triggered"})
     except Exception as exc:
         return jsonify({"ok": False, "message": plain_error(exc)}), 500

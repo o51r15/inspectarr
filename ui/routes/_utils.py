@@ -4,7 +4,7 @@ import logging
 import sqlite3
 
 import requests
-from flask import has_request_context, request
+from flask import has_request_context, jsonify, request
 
 from core.arrs.base import ArrClientError
 from core.config import SettingsInvalid
@@ -41,6 +41,48 @@ _OTHER_PROBLEMS = (
     (OSError, "Inspectarr could not read or write a file it needs." + _SEE_LOG),
 )
 _UNKNOWN = "Something went wrong." + _SEE_LOG
+
+
+# What the routes expect under these names in a JSON body. Checked once, for
+# every route, instead of each one crashing on .strip() of a number.
+_TEXT_KEYS = {"hash", "category", "url", "name", "model", "filename", "service", "text", "api_key",
+              "username", "password", "hardware", "indexer_name", "client", "action", "kind", "when"}
+_LIST_KEYS = {"models"}
+_OBJECT_KEYS = {"fields", "changes"}
+_MAX_INT = 2 ** 63 - 1                       # what SQLite can hold
+
+
+def refuse_malformed():
+    """before_request: a JSON body or number no route could use gets a plain
+    400 instead of a crash page. What a webhook's object holds is up to the
+    app that sends it."""
+    if any(isinstance(v, int) and v > _MAX_INT for v in (request.view_args or {}).values()):
+        return jsonify({"ok": False, "message": "There is nothing with that number."}), 404
+    if not request.is_json:
+        return None
+    body = request.get_json(silent=True)
+    if request.path.startswith("/webhook/") and isinstance(body, dict):
+        return None
+    if body is None:
+        return None                          # empty or not JSON: the route's own defaults apply
+    problem = None
+    if isinstance(body, dict):
+        for key in [k for k in _TEXT_KEYS & body.keys() if body[k] is None]:
+            del body[key]                    # null means "not given" (Flask hands out this same dict)
+    if not isinstance(body, dict):
+        problem = "Send a JSON object."
+    else:
+        for keys, kind, word in ((_TEXT_KEYS, str, "text"), (_LIST_KEYS, list, "a list"),
+                                 (_OBJECT_KEYS, dict, "an object")):
+            wrong = sorted(k for k in keys & body.keys() if body[k] is not None and not isinstance(body[k], kind))
+            if wrong:
+                problem = f"'{wrong[0]}' must be {word}."
+                break
+        else:
+            big = [k for k, v in body.items() if isinstance(v, int) and abs(v) > _MAX_INT]
+            if big:
+                problem = f"'{str(big[0])[:40]}' is too large."
+    return (jsonify({"ok": False, "message": problem, "msg": problem}), 400) if problem else None
 
 
 def _http_problem(status: int) -> str:

@@ -1022,6 +1022,15 @@ class StateManager:
         except Exception as exc:
             log.warning(f"Failed to update calibration run {run_id}: {exc}")
 
+    def postpone_calibration_run(self, run_id: int, start_after: str, note: str) -> None:
+        """Back to waiting: what was running or queued is done at `start_after`."""
+        with self._lock, self._conn() as conn:
+            conn.execute("UPDATE calibration_runs SET status = 'waiting', start_after = ?, note = ? "
+                         "WHERE id = ?", (start_after, note, run_id))
+            conn.execute("UPDATE calibration_run_items SET status = 'queued' "
+                         "WHERE run_id = ? AND status = 'running'", (run_id,))
+            conn.commit()
+
     def set_calibration_item(self, run_id: int, position: int, status: str,
                              score: float | None = None, note: str | None = None) -> None:
         try:
@@ -1834,6 +1843,16 @@ class StateManager:
             """)
             conn.commit()
 
+    def get_run_totals(self, since_iso: str) -> dict:
+        """Every scan since `since_iso`, added up (for the summary)."""
+        with self._lock, self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS scans, COALESCE(SUM(torrents_checked), 0) AS checked, "
+                "COALESCE(SUM(flagged), 0) AS flagged, COALESCE(SUM(actioned), 0) AS actioned, "
+                "COALESCE(SUM(error IS NOT NULL AND error != ''), 0) AS errors "
+                "FROM run_history WHERE scan_start >= ?", (since_iso,)).fetchone()
+        return dict(row)
+
     def get_recent_runs(self, limit: int = 10) -> list[dict]:
         """Return the most recent scan results, newest first."""
         with self._lock, self._conn() as conn:
@@ -2429,6 +2448,8 @@ class StateManager:
             )
             conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
             conn.commit()
+        self.prune_llm_scoring_log(self.retention_days)
+        self.prune_llm_cache(24 * self.retention_days)     # far beyond any cache lifetime
 
     # --- the event log (System -> Events) --------------------------------
 

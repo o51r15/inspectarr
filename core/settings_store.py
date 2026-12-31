@@ -18,6 +18,7 @@ shares the file safely with StateManager's long-lived connection.
 """
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 import threading
@@ -37,6 +38,21 @@ CREATE TABLE IF NOT EXISTS settings_revisions (
 
 _LOCK = threading.Lock()
 _READY: set = set()
+
+
+# Held while something reads the settings, changes them and saves them back.
+# Two of those at the same moment would each start from the same version, and
+# the second save would undo the first.
+EDITING = threading.RLock()
+
+
+def one_at_a_time(fn):
+    """Decorator for a function that reads, changes and saves the settings."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with EDITING:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _now() -> str:

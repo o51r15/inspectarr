@@ -115,7 +115,7 @@ def set_category():
     try:
         client = _client_from_config()
         ok = client.set_torrent_category(hash, category)
-        return jsonify({"ok": ok, "msg": "Category updated" if ok else "qBittorrent rejected the request"})
+        return jsonify({"ok": ok, "msg": "Category updated" if ok else "The torrent client refused the request"})
     except Exception as exc:
         return jsonify({"ok": False, "msg": plain_error(exc)}), 500
 

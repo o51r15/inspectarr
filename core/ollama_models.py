@@ -185,6 +185,15 @@ def request_settings(url: str, model: str, context_window: int,
     return out
 
 
+def server_answers(url: str) -> bool:
+    """Is the Ollama server there at all? Any answer counts."""
+    try:
+        requests.get(f"{_norm(url)}/api/version", timeout=LOOKUP_TIMEOUT)
+        return True
+    except Exception:
+        return False
+
+
 def list_models(url: str) -> list[dict] | None:
     """Every model on the server with its profile, or None if unreachable.
 

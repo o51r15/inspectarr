@@ -5,6 +5,59 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [v3.1.0] - 2026-12-31
+
+Fixes across the Settings page, indexer scores and calibration: the second part
+of the full code check. Nothing to do when upgrading.
+
+### Fixed - Saving settings
+
+- A refused save no longer throws away what you changed. The page stays as it
+  is and says what is wrong.
+- When a number on another tab was outside its range, **Save** did nothing and
+  said nothing. The page now opens that tab and points at the field.
+- A file type or name pattern typed without pressing **+ Add** is now saved with
+  the rest. Enter adds it.
+- Two Settings tabs, or one left open for a long time, no longer undo each
+  other's changes: only what you changed on the page is saved.
+- A file name pattern with a comma in it, such as `[a-z]{8,12}`, was cut in two
+  by any save on the Settings page. **If you use such a pattern, check your
+  rules once**: a pattern that was already cut has to be typed again.
+- Settings edited as text or uploaded are checked for impossible values (an
+  interval of 0, a word where a number belongs), and `exe` means the same as
+  `.exe`.
+
+### Fixed - Indexer scores and order
+
+- Opening the Indexers page stored a score each time, which moved the trend and
+  so the score itself. Looking no longer changes anything.
+- Prowlarr accepts priorities 1 to 50. With many indexers the order ran past
+  that and the last ones were refused. The order now starts lower when it has to.
+
+### Fixed - Calibration
+
+- If Ollama can't be reached during a run, the run waits and tries again every
+  10 minutes. It used to mark every model as failed and overwrite good results.
+- An unexpected error ends the run with a message, instead of leaving it
+  "running" until a restart.
+
+### Fixed - Other
+
+- The daily and weekly summary counted only the last 50 scans.
+- With Transmission and Deluge, a stopped torrent offers **Resume**, and the
+  status filters work.
+- Old AI log and cache entries are now removed, after the same number of days as
+  other history.
+- `POST /api/scan` answers `409` with `ok: false` when a scan is already running.
+- Malformed requests get a plain answer instead of a crash page.
+- The Settings, torrent list and torrent pages fit on a phone screen.
+
+### Removed
+
+- Five addresses nothing used: `/config/prowlarr/save`, `/config/prowlarr/rescore`,
+  `/config/prowlarr/indexers/ai`, `/logs/data` and `/quarantine/data`. The first
+  could store settings that kept the app from starting.
+
 ## [v3.0.3] - 2026-12-29
 
 Fixes for the most serious problems found in a full check of the code. Nothing
