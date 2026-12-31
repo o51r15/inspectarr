@@ -138,3 +138,6 @@ def test_next_due_reads_every_open_item(tmp_path):
     assert st.next_due() < first
     assert st.next_due(retries=False) == first
     assert st.next_due(retries=False, blocklists=False) is None
+    st.add_quarantine({"hash": "c" * 40, "torrent_name": "n", "status": "held", "expires_at": first})
+    assert st.next_due(retries=False, blocklists=False) == first
+    assert st.next_due(retries=False, blocklists=False, holds=False) is None

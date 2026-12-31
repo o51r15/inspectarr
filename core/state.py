@@ -587,12 +587,14 @@ class StateManager:
             conn.commit()
 
     def next_due(self, retries: bool = True, max_attempts: int = 10,
-                 blocklists: bool = True) -> str | None:
+                 blocklists: bool = True, holds: bool = True) -> str | None:
         """When the next open item (retry, hold with a timer, blocklist to
         finish) wants a scan. None when nothing is waiting."""
         with self._lock, self._conn() as conn:
-            found = [conn.execute("SELECT MIN(expires_at) FROM quarantine WHERE status = 'held' "
-                                  "AND expires_at IS NOT NULL").fetchone()[0]]
+            found = []
+            if holds:
+                found.append(conn.execute("SELECT MIN(expires_at) FROM quarantine WHERE status = 'held' "
+                                  "AND expires_at IS NOT NULL").fetchone()[0])
             if blocklists:
                 found.append(conn.execute(
                     "SELECT MIN(next_attempt) FROM pending_blocklists").fetchone()[0])

@@ -1,0 +1,8 @@
+# What someone coming from version 2 has. Made-up values.
+torrent_client: qbittorrent
+qbittorrent: {url: "http://qbit.invalid:8080", username: admin, password: keep-this-password}
+arrs: {sonarr: {enabled: true, url: "http://sonarr.invalid:8989", api_key: keep-this-key}}
+rules:
+  - {name: TV, category: tv-sonarr, app: sonarr, conditions: {bad_extensions: [.exe], bad_filename_patterns: ["^x{2,4}$"]}}
+notifications: {apprise: {enabled: true, urls: ["json://127.0.0.1/x"], notify_on: [action]}}
+web: {auth: {enabled: true, username: admin, password: old-plain-password}}

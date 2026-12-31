@@ -137,6 +137,10 @@ class Scanner:
             due = self.state.get_due_retries(self.config.retry.max_attempts)
         if not due:
             return
+        if self.config.dry_run:
+            # A retry is a deletion that didn't work yet. It waits, untouched.
+            self.log.info(f"[DRY RUN] {len(due)} waiting retry/retries left alone")
+            return
         # process_retries can run outside a scan (--retry-now), so it needs a
         # correlation ID of its own rather than inheriting a stale one.
         self._scan_id = str(uuid.uuid4())
@@ -210,6 +214,10 @@ class Scanner:
         """
         expired = self.state.get_expired_quarantine()
         if not expired:
+            return 0
+        if self.config.dry_run:
+            # Letting go changes the download client just as deleting does.
+            self.log.info(f"[DRY RUN] {len(expired)} expired hold(s) left alone")
             return 0
 
         action = (getattr(self.config.remediation,

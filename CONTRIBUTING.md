@@ -25,6 +25,7 @@ The dev container works too: open the repo in VS Code with the Dev Containers ex
 - For a large change, open an issue first so we can agree on the approach.
 - Keep each pull request to one fix or feature.
 - Follow the existing style (Python, Flask, Jinja2), and add a line under **Unreleased** in `CHANGELOG.md` for anything a user would notice.
-- If you can, try it against a real download client and Prowlarr, not only the tests.
+- If you change what gets deleted, held or blocked: add the rule to `tests/test_safety.py`, and a way to break it to `tests/break_it.py`. That script breaks the app on purpose and checks that the tests notice.
+- With Docker, `tests/containers/run.sh` tries your checkout against real qBittorrent, Transmission, Deluge, Sonarr, Radarr and Prowlarr in throwaway containers, and upgrades from older versions. Takes about 10 minutes.
 
 Be civil. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies here.
