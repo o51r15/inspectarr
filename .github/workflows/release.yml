@@ -38,6 +38,9 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+      - name: Check that the tests notice broken safety rules
+        run: python tests/break_it.py
+
   build-push-release:
     # No image is published from a red build.
     needs: test

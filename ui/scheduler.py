@@ -230,7 +230,8 @@ class Scheduler:
             acting = not cfg.dry_run and cfg.remediation.operating_mode != "monitor"
             return {"webhooks": cfg.scanning.webhooks.enabled,
                     "retries": acting and cfg.retry.enabled,
-                    "max_attempts": cfg.retry.max_attempts, "blocklists": acting}
+                    "max_attempts": cfg.retry.max_attempts, "blocklists": acting,
+                    "holds": not cfg.dry_run}
         except Exception:
             return {}
 

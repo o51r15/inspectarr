@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [Unreleased]
+
+### Fixed - A dry run could delete
+
+- With dry run on (`python inspectarr.py --dry-run`, or `dry_run: true` in the
+  settings), new catches were left alone as promised. But a deletion waiting for
+  its retry was still carried out, and so was a hold whose timer ran out. Both
+  now wait until dry run is off. **Watch only** was not affected.
+
 ## [v3.1.0] - 2026-12-31
 
 Fixes across the Settings page, indexer scores and calibration: the second part
