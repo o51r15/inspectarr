@@ -679,7 +679,9 @@ def _parse_config(raw: dict, validate: bool = True) -> AppConfig:
     rules: list[Rule] = []
     for r in _as_list(raw.get("rules")):
         c = r.get("conditions", {})
-        exts = [str(e).lower() for e in _as_list(c.get("bad_extensions"))]
+        # "exe" means ".exe": files are compared by ending, dot included.
+        exts = ["." + str(e).strip().lower().lstrip(".")
+                for e in _as_list(c.get("bad_extensions")) if str(e or "").strip(" .")]
         rules.append(Rule(
             name=r["name"],
             category=r["category"],

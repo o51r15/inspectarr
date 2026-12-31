@@ -37,7 +37,7 @@ def _level() -> str:
 @logs_bp.route("/system/events")
 def logs_view():
     try:
-        page = max(1, int(request.args.get("page", 1)))
+        page = min(max(1, int(request.args.get("page", 1))), 10**9)
     except (TypeError, ValueError):
         page = 1
     level_filter = _level()
@@ -51,13 +51,6 @@ def logs_view():
         level_filter=level_filter,
         levels=LEVELS,
     )
-
-
-@logs_bp.route("/logs/data")
-def logs_data():
-    """JSON endpoint polled by auto-refresh."""
-    entries, total = _state().read_events(1, _level(), PAGE_SIZE)
-    return jsonify({"entries": entries, "total": total})
 
 
 @logs_bp.route("/logs/clear", methods=["POST"])

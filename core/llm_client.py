@@ -25,6 +25,11 @@ from .ollama_models import effective_context, request_settings
 
 log = logging.getLogger("inspectarr")
 
+# How often Ollama could not be reached or dropped the connection. A
+# calibration compares it before and after, to tell "the model did badly" from
+# "the server went away".
+connection_failures = 0
+
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 SYSTEM_PROMPT = """\
@@ -614,6 +619,9 @@ def _score_one_batch(
             timeout, len(indexer_data))
         return {}
     except Exception as exc:
+        if isinstance(exc, requests.ConnectionError):
+            global connection_failures
+            connection_failures += 1
         log.warning("Ollama scoring request failed: %s", exc)
         return {}
 

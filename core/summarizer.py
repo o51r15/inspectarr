@@ -49,32 +49,23 @@ class LogSummarizer:
 
         try:
             # Gather data
-            runs = state.get_recent_runs(limit=50)
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat()
 
-            # Filter to runs within the window
-            recent = [r for r in runs if (r.get("scan_start") or "") >= cutoff]
-            if not recent:
+            totals = state.get_run_totals(cutoff)
+            if not totals["scans"]:
                 log.info("Summary: no scans in the last %dh — skipping", window_hours)
                 return False
-
-            # Aggregate stats
-            total_scans = len(recent)
-            total_checked = sum(r.get("torrents_checked", 0) for r in recent)
-            total_flagged = sum(r.get("flagged", 0) for r in recent)
-            total_actioned = sum(r.get("actioned", 0) for r in recent)
-            errors = sum(1 for r in recent if r.get("error"))
 
             # Read recent log entries for richer context
             log_entries = self._read_recent_log(cutoff, state)
 
             data = {
                 "window": f"Last {window_hours}h",
-                "total_scans": total_scans,
-                "torrents_checked": total_checked,
-                "flagged": total_flagged,
-                "actioned": total_actioned,
-                "errors": errors,
+                "total_scans": totals["scans"],
+                "torrents_checked": totals["checked"],
+                "flagged": totals["flagged"],
+                "actioned": totals["actioned"],
+                "errors": totals["errors"],
                 "actions": [e for e in log_entries if e.get("event") == "torrent_deleted"][:10],
                 "error_events": [e for e in log_entries if e.get("level") == "ERROR"][:5],
             }

@@ -17,7 +17,7 @@
       <h2 class="card-title">Torrents</h2>
       <p class="card-sub">Everything in your torrent client{% if total_pages > 1 %}, page {{ page }} of {{ total_pages }}{% endif %}. Filters apply to this page.</p>
     </div>
-    <div class="flex flex-wrap gap-8 items-center">
+    <div class="flex flex-wrap gap-8 items-center min-w-0">
       <label class="sr-only" for="filter-status">Status</label>
       <select id="filter-status" class="select-sm" data-filter>
         <option value="">All statuses</option>
@@ -44,7 +44,7 @@
       <thead><tr><th>Name</th><th class="hide-sm">Size</th><th>Progress</th><th>Status</th><th class="hide-sm">Speed</th><th>Category</th><th class="text-right">Actions</th></tr></thead>
       <tbody>
       {% for t in torrents %}
-        <tr data-hash="{{ t.hash }}" data-state="{{ t.state }}" data-category="{{ t.category }}">
+        <tr data-hash="{{ t.hash }}" data-group="{{ t.state|state_group }}" data-category="{{ t.category }}">
           <td class="cell-truncate"><a class="font-medium link-plain" href="/torrents/{{ t.hash }}" title="{{ t.name }}">{{ t.name }}</a></td>
           <td class="hide-sm nowrap text-muted">{{ t.size|filesizeformat }}</td>
           <td>{{ progress(t.progress) }}</td>
@@ -63,7 +63,7 @@
             </div>
           </td>
           <td class="nowrap text-right">
-            {% if t.state in ['pausedDL', 'pausedUP', 'stoppedDL', 'stoppedUP'] %}
+            {% if t.state|state_group == 'paused' %}
               <button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="torrent-resume" title="Resume" aria-label="Resume {{ t.name }}">{{ icon('play') }}</button>
             {% else %}
               <button type="button" class="btn btn-ghost btn-sm btn-icon" data-action="torrent-pause" title="Pause" aria-label="Pause {{ t.name }}">{{ icon('pause') }}</button>

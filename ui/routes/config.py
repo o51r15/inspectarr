@@ -9,6 +9,7 @@ from datetime import datetime
 from ui.routes._utils import plain_error
 from core import config_store
 from ui import settings_schema
+from core import settings_store
 
 # Model identity and update checking live in core/, not here -- the scorer
 # needs them too, and one implementation cannot drift from itself.
@@ -71,6 +72,7 @@ def _render_settings(config_path: str, **extra):
     """The only way Settings is rendered, so no path can show a raw secret."""
     extra.setdefault("raw_yaml", _file_text(config_path))
     extra.setdefault("data_db_path", os.path.abspath(config_path))
+    extra.setdefault("settings_version", settings_store.latest_id(config_path))
     return render_template("config.html",
                            cfg=settings_schema.masked_copy(_load_raw(config_path)), **extra)
 
@@ -122,11 +124,14 @@ def _sign_in_problem(data: dict) -> str | None:
     return None
 
 
-def _validation_error(data: dict) -> str | None:
+def _validation_error(data: dict, typed: bool = False) -> str | None:
     """
     IMP-4: run a candidate config dict through the core parser/validator
     before writing it to disk. Returns an error string or None if valid.
     A config that saves but fails load_config() silently stops all scans.
+
+    typed=True for settings written as text (the editor, an uploaded file):
+    their values are checked too. The form has its own checks per field.
     """
     # SEC-5's path check (logging.log_file / state.db_file escaping the data
     # folder) went with those settings: every save drops them
@@ -138,7 +143,7 @@ def _validation_error(data: dict) -> str | None:
     # reaches the page). The old plain_error(exc) kept only the first line of
     # the exception, which was always just "Config validation failed:".
     from core.config import settings_problems
-    problems = settings_problems(data)
+    problems = settings_problems(data) + (settings_schema.value_problems(data) if typed else [])
     return "; ".join(problems) if problems else None
 
 
@@ -148,6 +153,7 @@ def config_view():
 
 
 @config_bp.route("/config/save", methods=["POST"])
+@settings_store.one_at_a_time
 def config_save():
     config_path = current_app.config["CONFIG_PATH"]
     mode        = request.form.get("edit_mode", "form")
@@ -175,7 +181,7 @@ def config_save():
         except settings_schema.FieldError as e:
             return _reject(f"Not saved: {e}")
         # IMP-4: refuse to write a config the core cannot load
-        err = _validation_error(config_store.to_plain(doc.data))
+        err = _validation_error(config_store.to_plain(doc.data), typed=True)
         if err:
             return _reject(f"Config invalid — not saved: {err}")
         # The submitted text replaces the file as a whole: this editor IS
@@ -186,19 +192,31 @@ def config_save():
     # Form mode: the schema turns the form into ONLY the keys it contains;
     # the store merges them in and leaves everything else as it was. The
     # merged document -- exactly what will be written -- is validated first.
+    #
+    # The page itself saves in the background (settings.js) and gets JSON, so
+    # a refused save leaves everything typed where it is.
+    background = "application/json" in request.headers.get("Accept", "")
+
     def _reject(message):
+        if background:
+            return jsonify({"ok": False, "message": f"Not saved: {message}"}), 400
         return _render_settings(config_path, error=f"Not saved: {message}")
 
     doc = config_store.load_document(config_path)
+    # What the page showed. Only fields changed since then are saved, so a tab
+    # that was open for a while doesn't undo what another one saved.
+    shown = settings_store.get(config_path, _int(request.form.get("settings_version"), 0))
     try:
-        updates = settings_schema.form_to_updates(request.form, config_store.to_plain(doc.data))
+        updates = settings_schema.form_to_updates(request.form, config_store.to_plain(doc.data), shown)
     except settings_schema.FieldError as e:
         return _reject(str(e))
     config_store.merge_into(doc.data, updates)
     err = _validation_error(config_store.to_plain(doc.data))
     if err:
-        return _reject(f"config invalid — {err}")
+        return _reject(err)
     config_store.save_document(config_path, doc, "Settings page")
+    if background:
+        return jsonify({"ok": True, "message": "Configuration saved"})
     return redirect(url_for("config.config_view") + "?toast=Configuration+saved&level=success")
 
 
@@ -317,6 +335,7 @@ def settings_export():
 
 
 @config_bp.route("/config/settings/import", methods=["POST"])
+@settings_store.one_at_a_time
 def settings_import():
     """Replace every setting with an uploaded YAML file (checked first)."""
     config_path = current_app.config["CONFIG_PATH"]
@@ -340,7 +359,7 @@ def settings_import():
             "Not saved: the file has a masked password or key (••••••••) that this "
             "Inspectarr has nothing saved for, or that belongs to an address the file changes. "
             "Type the real value in, or remove that line.")}), 400
-    problems = _validation_error(config_store.to_plain(doc.data))
+    problems = _validation_error(config_store.to_plain(doc.data), typed=True)
     if problems:
         return jsonify({"ok": False, "message": "Not saved: " + problems}), 400
     config_store.save_document(config_path, doc, "uploaded settings file")
@@ -490,7 +509,7 @@ def prowlarr_indexers():
         prowlarr = ProwlarrClient(cfg.prowlarr.url, cfg.prowlarr.api_key)
         state    = _get_state(cfg)   # IMP-2: shared app-wide StateManager
         scorer  = IndexerScorer(prowlarr, state, cfg.prowlarr)
-        results = scorer.score_all(skip_ai=True)
+        results = scorer.score_all(skip_ai=True, record=False)
         previous = state.get_previous_scores()
         for r in results:
             r.pop("_raw", None)
@@ -501,83 +520,6 @@ def prowlarr_indexers():
         return jsonify({"ok": True, "indexers": results, "ai_available": ai_available,
                         "last_reorder": state.get_app_state("last_prowlarr_reorder"),
                         "reorder_interval_hours": cfg.prowlarr.reorder_interval_hours})
-    except Exception as exc:
-        return jsonify({"ok": False, "message": plain_error(exc)})
-
-
-@config_bp.route("/config/prowlarr/indexers/ai", methods=["GET"])
-def prowlarr_indexers_ai():
-    """Return AI-scored indexer list. Separate endpoint so UI can call it async."""
-    config_path = current_app.config["CONFIG_PATH"]
-    try:
-        from core.config import load_config
-        from core.prowlarr import ProwlarrClient
-        from core.indexer_scorer import IndexerScorer
-        cfg = load_config(config_path)
-        if not cfg.prowlarr.enabled:
-            return jsonify({"ok": False, "message": "Prowlarr is not enabled"})
-        if not cfg.prowlarr.ollama.enabled:
-            return jsonify({"ok": False,
-                            "message": "AI features are disabled"})
-        if not cfg.prowlarr.ollama.is_active():
-            return jsonify({"ok": False, "message": "Ollama is not configured"})
-        prowlarr = ProwlarrClient(cfg.prowlarr.url, cfg.prowlarr.api_key)
-        state    = _get_state(cfg)   # IMP-2: shared app-wide StateManager
-        scorer  = IndexerScorer(prowlarr, state, cfg.prowlarr)
-        # Never alongside "Rescore & reorder" or the scheduled reorder: a
-        # second AI pass finishing after a reorder is how the page came to
-        # show scores the order wasn't built from.
-        from core.indexer_jobs import SCORING_LOCK
-        if not SCORING_LOCK.acquire(blocking=False):
-            return jsonify({"ok": False, "busy": True,
-                            "message": "Scoring is already running; its scores will show when it finishes."})
-        try:
-            results = scorer.score_all(skip_ai=False)
-        finally:
-            SCORING_LOCK.release()
-        for r in results:
-            r.pop("_raw", None)
-        return jsonify({"ok": True, "indexers": results})
-    except Exception as exc:
-        return jsonify({"ok": False, "message": plain_error(exc)})
-
-
-@config_bp.route("/config/prowlarr/save", methods=["POST"])
-def prowlarr_save():
-    """Merge the Prowlarr block into the settings."""
-    config_path = current_app.config["CONFIG_PATH"]
-    data        = request.get_json(silent=True) or {}   # SEC-5
-    try:
-        raw = _load_raw(config_path)
-        # BUG-10: merge onto the existing block instead of replacing it.
-        # Replacing dropped every key without a UI field — most importantly
-        # the `ollama` sub-block, silently disabling AI scoring on every save
-        # (same clobber class as the old `scoring` bug).
-        block = dict(raw.get("prowlarr", {}) or {})
-        block.update({
-            "enabled":                data.get("enabled", False),
-            "url":                    data.get("url", ""),
-            "api_key":                data.get("api_key", ""),
-            "base_priority":          _int(data.get("base_priority"), 10),
-            "reorder_interval_hours": _int(data.get("reorder_interval_hours"), 24),
-            "history_window_days":    _int(data.get("history_window_days"), 90),
-            "min_grabs_before_scoring": _int(data.get("min_grabs_before_scoring"), 10),
-            "scoring": {
-                "response_time_weight":      _float(data.get("response_time_weight"), 0.25),
-                "failure_rate_weight":       _float(data.get("failure_rate_weight"), 0.30),
-                "malicious_weight":          _float(data.get("malicious_weight"), 0.20),
-                "grab_success_weight":       _float(data.get("grab_success_weight"), 0.25),
-                "backoff_penalty":           _float(data.get("backoff_penalty"), 20.0),
-                "malicious_penalty_per_hit": _float(data.get("malicious_penalty_per_hit"), 10.0),
-                "auth_failure_mult":         _float(data.get("auth_failure_mult"), 3.0),
-                "grab_failure_mult":         _float(data.get("grab_failure_mult"), 2.0),
-                "query_failure_mult":        _float(data.get("query_failure_mult"), 1.0),
-                "rss_failure_mult":          _float(data.get("rss_failure_mult"), 0.5),
-            },
-        })
-        raw["prowlarr"] = block
-        _save_raw(config_path, raw)
-        return jsonify({"ok": True})
     except Exception as exc:
         return jsonify({"ok": False, "message": plain_error(exc)})
 
@@ -598,26 +540,6 @@ def prowlarr_set_ignored():
             pinned_position=data.get("pinned_position"),
         )
         return jsonify({"ok": True})
-    except Exception as exc:
-        return jsonify({"ok": False, "message": plain_error(exc)})
-
-
-@config_bp.route("/config/prowlarr/rescore", methods=["POST"])
-def prowlarr_rescore():
-    """Manually trigger a full score + reorder cycle."""
-    config_path = current_app.config["CONFIG_PATH"]
-    try:
-        from core.config import load_config
-        from core.prowlarr import ProwlarrClient
-        from core.indexer_scorer import IndexerScorer
-        cfg = load_config(config_path)
-        if not cfg.prowlarr.enabled:
-            return jsonify({"ok": False, "message": "Prowlarr is not enabled"})
-        prowlarr = ProwlarrClient(cfg.prowlarr.url, cfg.prowlarr.api_key)
-        state    = _get_state(cfg)   # IMP-2: shared app-wide StateManager
-        scorer  = IndexerScorer(prowlarr, state, cfg.prowlarr)
-        changed = scorer.reorder()
-        return jsonify({"ok": True, "changed": changed})
     except Exception as exc:
         return jsonify({"ok": False, "message": plain_error(exc)})
 
@@ -734,6 +656,7 @@ def _clear_think(ollama: dict) -> None:
 
 
 @config_bp.route("/config/ai/model", methods=["POST"])
+@settings_store.one_at_a_time
 def ai_set_model():
     """
     Set the active scoring model.
@@ -1140,6 +1063,7 @@ def ai_history():
 
 
 @config_bp.route("/config/ollama/model", methods=["POST"])
+@settings_store.one_at_a_time
 def ollama_set_model():
     """Save the selected Ollama model to the settings."""
     config_path = current_app.config["CONFIG_PATH"]

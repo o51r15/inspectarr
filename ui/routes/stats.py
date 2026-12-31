@@ -40,7 +40,7 @@ def _build_stats_rows(config, state):
             from core.indexer_scorer import IndexerScorer
             prowlarr = ProwlarrClient(config.prowlarr.url, config.prowlarr.api_key)
             scorer = IndexerScorer(prowlarr, state, config.prowlarr)
-            results = scorer.score_all(skip_ai=True)
+            results = scorer.score_all(skip_ai=True, record=False)
             scored_data = {r["id"]: r for r in results}
         except Exception:
             pass

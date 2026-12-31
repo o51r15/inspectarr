@@ -122,8 +122,8 @@
               <div class="form-group">
                 <label>File names to catch <span class="hint">(regular expressions, optional)</span></label>
                 {% set patterns = rule.conditions.get('bad_filename_patterns', []) %}
-                <input type="hidden" name="rule_patterns_{{ idx }}"
-                       id="rule_pat_hidden_{{ idx }}" value="{{ patterns | join(',') }}">
+                <input type="hidden" name="rule_patterns_json_{{ idx }}"
+                       id="rule_pat_hidden_{{ idx }}" value='{{ ([patterns] if patterns is string else patterns) | tojson }}'>
                 <div class="input-with-btn">
                   <input class="mw-200" type="text" id="rule_pat_input_{{ idx }}" placeholder="e.g. sample\.">
                   <button type="button" class="btn btn-ghost btn-sm" data-action="call" data-fn="addPattern" data-args='{{ [idx]|tojson }}'>+ Add</button>

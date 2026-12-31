@@ -3,15 +3,6 @@
 "use strict";
 
 (function () {
-  const STOPPED = ["pausedDL", "pausedUP", "stoppedDL", "stoppedUP"];
-  const GROUPS = {
-    downloading: ["downloading", "metaDL", "allocating", "forcedDL"],
-    seeding: ["uploading", "forcedUP"],
-    paused: STOPPED,
-    stalled: ["stalledDL", "stalledUP"],
-    error: ["error", "missingFiles", "unknown"],
-  };
-
   const rowOf = (el) => el.closest("tr");
   const hashOf = (el) => rowOf(el).dataset.hash;
 
@@ -86,7 +77,7 @@
     const status = document.getElementById("filter-status").value;
     const cat = document.getElementById("filter-category").value;
     document.querySelectorAll("#torrent-table tbody tr").forEach((tr) => {
-      const okStatus = !status || (GROUPS[status] || []).includes(tr.dataset.state);
+      const okStatus = !status || tr.dataset.group === status;
       const okCat = !cat || (cat === "__none__" ? !tr.dataset.category : tr.dataset.category === cat);
       tr.hidden = !(okStatus && okCat);
     });

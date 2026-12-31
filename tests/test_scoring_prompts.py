@@ -11,6 +11,11 @@ from tests.conftest import read_config, write_config
 CUSTOM = "You score torrent indexers. Prefer fast, reliable ones and explain briefly why."
 
 
+@pytest.fixture(autouse=True)
+def ollama_is_there(monkeypatch):
+    monkeypatch.setattr("core.ollama_models.server_answers", lambda url: True)
+
+
 @pytest.fixture
 def state(app):
     """A state with no prompts: create_app already migrated conftest's

@@ -185,13 +185,15 @@ class IndexerScorer:
     # Public entry points
     # ------------------------------------------------------------------
 
-    def score_all(self, skip_ai: bool = False) -> list[dict]:
+    def score_all(self, skip_ai: bool = False, record: bool = True) -> list[dict]:
         """
         Score all torrent indexers. Returns a list of score dicts sorted by
         current Prowlarr priority (ascending = best first).
         Does NOT reorder — purely informational.
 
         skip_ai=True returns deterministic scores only (fast path for UI).
+        record=False stores nothing: for pages. The trend is made from the last
+        few stored scores, so looking at a page used to change the score.
         """
         indexers       = self.prowlarr.get_torrent_indexers(include_disabled=True)
         backoff_map    = self.prowlarr.get_indexer_status()
@@ -235,6 +237,9 @@ class IndexerScorer:
                 s["ai_reasoning"] = existing["ai_reasoning"]
                 continue
 
+            if not record:
+                continue
+
             if s["health_score"] is None:
                 # Not enough data to score. Only an AI pass may clear a stored
                 # AI verdict: reaching here with not-skip_ai means the model
@@ -250,6 +255,19 @@ class IndexerScorer:
             )
             self.state.record_score_history(s["id"], s["health_score"])
         return scored
+
+    PRIORITY_MAX = 50           # Prowlarr accepts 1 to 50 and refuses the rest
+
+    @classmethod
+    def _priority_numbers(cls, base: int, count: int, taken: set) -> list[int]:
+        """`count` priorities in rising order, starting at `base` when they
+        fit below Prowlarr's limit and lower when they don't. With more
+        indexers than numbers, the last ones share the limit."""
+        usable = [p for p in range(1, cls.PRIORITY_MAX + 1) if p not in taken]
+        numbers = [p for p in usable if p >= base][:count]
+        if len(numbers) < count:
+            numbers = usable[-count:] if count else []
+        return numbers + [cls.PRIORITY_MAX] * (count - len(numbers))
 
     def reorder(self, scored: list[dict] | None = None) -> int:
         """
@@ -306,16 +324,11 @@ class IndexerScorer:
             -(x["health_score"] or 0),
         ))
 
-        # Walk priority numbers upward from `base`, skipping any number an
-        # ignored indexer already occupies, assigning each free indexer in turn.
+        # Priority numbers from `base` up, without the ones ignored indexers
+        # hold, one for each free indexer in turn.
+        numbers = self._priority_numbers(base, len(free), ignored_priorities)
         changed = 0
-        next_priority = base
-        for s in free:
-            while next_priority in ignored_priorities:
-                next_priority += 1
-            new_priority = next_priority
-            next_priority += 1
-
+        for s, new_priority in zip(free, numbers):
             if s["priority"] != new_priority:
                 ok = self.prowlarr.set_indexer_priority(s["_raw"], new_priority)
                 if ok:

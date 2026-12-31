@@ -21,6 +21,7 @@ multi-value list) it contains:
 from __future__ import annotations
 
 import copy
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -33,7 +34,7 @@ RENDERED = "_rendered"
 
 # Form names that are not settings: the mode switch, the raw YAML text, the
 # _rendered markers, and the dynamic rule_* fields (handled by _rules_from_form).
-NOT_FIELDS = {"edit_mode", "raw_yaml", RENDERED}
+NOT_FIELDS = {"edit_mode", "raw_yaml", "settings_version", RENDERED}
 RULE_PREFIX = "rule_"
 
 
@@ -147,7 +148,7 @@ FIELDS: list[Field] = [
     F("prowlarr_enabled", ("prowlarr", "enabled"), "bool"),
     F("prowlarr_url", ("prowlarr", "url"), "str"),
     F("prowlarr_api_key", ("prowlarr", "api_key"), "secret", label="Prowlarr API key"),
-    F("prowlarr_base_priority", ("prowlarr", "base_priority"), "int", label="Base priority"),
+    F("prowlarr_base_priority", ("prowlarr", "base_priority"), "int", label="Base priority", lo=1, hi=50),
     F("prowlarr_reorder_interval", ("prowlarr", "reorder_interval_hours"), "int",
       label="Reorder interval (hours)", lo=1),
     F("prowlarr_history_window", ("prowlarr", "history_window_days"), "int",
@@ -202,6 +203,7 @@ FIELDS: list[Field] = [
 ]
 del F
 
+_CHECKED = {f.path for f in FIELDS if f.kind in ("int", "float", "bool")}
 FIELDS_BY_NAME = {f.name: f for f in FIELDS}
 assert len(FIELDS_BY_NAME) == len(FIELDS), "duplicate form field name in FIELDS"
 
@@ -284,13 +286,61 @@ def _set(tree: dict, path: tuple, value) -> None:
     node[path[-1]] = value
 
 
-def form_to_updates(form, current: dict = None) -> dict:
+def form_to_updates(form, current: dict = None, shown: dict = None) -> dict:
     """The config changes a submitted Settings form asks for -- and nothing else.
 
     `current` is the stored config as a plain dict, used to restore masked
-    secrets. Raises FieldError (user-facing message) for a value that cannot
-    be saved; the caller shows it and writes nothing.
+    secrets. `shown` is the config the page was made from: fields still
+    holding what it showed are left out, because the stored value may have
+    been changed elsewhere since. Raises FieldError (user-facing message) for
+    a value that cannot be saved; the caller shows it and writes nothing.
     """
+    updates = _collect(form, current)
+    if shown:
+        _keep_only_edited(updates, _collect(form, shown), shown)
+    check_secret_changes(updates, current)
+    check_address_changes(updates, current)
+    return updates
+
+
+def _keep_only_edited(updates: dict, asked: dict, shown: dict) -> None:
+    """Drop from `updates` every field whose value is the one the page showed.
+    `asked` is the same form read against what the page showed: a field
+    missing there, or equal to the shown value, was not touched."""
+    def edited(path):
+        if _absent(asked, path):
+            return False
+        value, before = _get(asked, path), _get(shown, path)
+        if path == ("rules",):
+            before = [_rule_as_shown(r) for r in _url_list(before) if isinstance(r, dict)]
+        return _absent(shown, path) or not _same_value(value, before)
+    for path in [f.path for f in FIELDS] + [("rules",)]:
+        if not _absent(updates, path) and not edited(path):
+            _remove(updates, path)
+
+
+def _remove(tree: dict, path: tuple) -> None:
+    parent = _get(tree, path[:-1]) if len(path) > 1 else tree
+    del parent[path[-1]]
+    if not parent and len(path) > 1:
+        _remove(tree, path[:-1])
+
+
+def _rule_as_shown(rule: dict) -> dict:
+    """A stored rule as rules_from_form() would read it back from the page."""
+    c = rule.get("conditions") or {}
+    texts = lambda v: [str(x).strip() for x in _url_list(v) if str(x).strip()]   # noqa: E731
+    out = {"match_mode": str(c.get("match_mode") or "any"), "bad_extensions": texts(c.get("bad_extensions"))}
+    if texts(c.get("bad_filename_patterns")):
+        out["bad_filename_patterns"] = texts(c.get("bad_filename_patterns"))
+    if c.get("min_file_size_mb") is not None:
+        out["min_file_size_mb"] = c["min_file_size_mb"]
+    return {"name": str(rule.get("name") or ""), "category": str(rule.get("category") or ""),
+            "app": str(rule.get("app") or "sonarr"), "conditions": out}
+
+
+def _collect(form, current: dict = None) -> dict:
+    """Every setting on the submitted page, except the ones left as stored."""
     rendered = set(form.getlist(RENDERED))
     effective = _effective_config(current)
     updates: dict = {}
@@ -311,9 +361,58 @@ def form_to_updates(form, current: dict = None) -> dict:
         rules = rules_from_form(form)
         if not (rules == [] and current is not None and _absent(current, ("rules",))):
             updates["rules"] = rules
-    check_secret_changes(updates, current)
-    check_address_changes(updates, current)
     return updates
+
+
+_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+def value_problems(raw: dict) -> list[str]:
+    """Values the app could not work with, for settings that don't come from
+    the form (the text editor, an uploaded file). The form checks its own.
+
+    Only when saving, never when loading: an install that already holds such a
+    value must still start. An empty value means "use the default".
+    """
+    problems = []
+    for f in FIELDS:
+        value = _get(raw, f.path)
+        if value is None or f.path not in _CHECKED:
+            continue
+        where = f"{f.title[:1].upper()}{f.title[1:]} ({'.'.join(f.path)})"
+        if f.kind == "bool":
+            if not isinstance(value, bool) and value not in (0, 1):
+                problems.append(f"{f.title} ({'.'.join(f.path)}) must be true or false")
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            problems.append(f"{where} must be a number")
+            continue
+        try:
+            number = float(value)
+            if f.kind == "int" and not number.is_integer():      # 30.0 is fine, "1.5" is not
+                raise ValueError
+        except (ValueError, OverflowError):
+            problems.append(f"{where} must be a {'whole ' if f.kind == 'int' else ''}number")
+            continue
+        if f.clamp:
+            continue                     # the form's sliders; 0 has a meaning in the text
+        if f.lo is not None and number < f.lo:
+            problems.append(f"{where} must be at least {f.lo:g}")
+        if f.hi is not None and number > f.hi:
+            problems.append(f"{where} must be at most {f.hi:g}")
+    level = _get(raw, ("logging", "level"))
+    if level is not None and str(level).upper() not in _LEVELS:
+        problems.append(f"Log level (logging.level) must be one of {', '.join(_LEVELS)}")
+    schedule = _get(raw, ("notifications", "summary", "schedule"))
+    if schedule is not None and schedule not in ("daily", "weekly"):
+        problems.append("Summary schedule (notifications.summary.schedule) must be daily or weekly")
+    from core import severity
+    overrides = _get(raw, ("remediation", "severity_overrides"))
+    for key, value in (overrides.items() if isinstance(overrides, dict) else ()):
+        if not severity.is_valid(str(value)):
+            problems.append(f"The severity for {key} (remediation.severity_overrides) must be one of "
+                            f"{', '.join(severity.ORDER)}")
+    return problems
 
 
 def check_secret_changes(updates: dict, current: dict = None) -> None:
@@ -429,6 +528,22 @@ def _same_value(value, effective) -> bool:
     return value == effective
 
 
+def _patterns_from_form(form, i: int) -> list:
+    """The page sends a JSON list: a regular expression may hold a comma
+    ("a{2,4}"), which the older comma-separated field cut in two."""
+    text = form.get(f"rule_patterns_json_{i}")
+    if text is None:
+        parts = form.get(f"rule_patterns_{i}", "").split(",")
+    else:
+        try:
+            parts = json.loads(text or "[]")
+        except ValueError:
+            parts = None
+        if not isinstance(parts, list):
+            raise FieldError("The file name patterns could not be read. Reload the page and try again.")
+    return [str(p).strip() for p in parts if str(p).strip()]
+
+
 def rules_from_form(form) -> list:
     """Rules from the dynamic rule_<field>_<index> inputs.
 
@@ -444,7 +559,7 @@ def rules_from_form(form) -> list:
     rules = []
     for i in indices:
         exts = [e.strip() for e in form.get(f"rule_extensions_{i}", "").split(",") if e.strip()]
-        patterns = [p.strip() for p in form.get(f"rule_patterns_{i}", "").split(",") if p.strip()]
+        patterns = _patterns_from_form(form, i)
         conditions = {"match_mode": form.get(f"rule_match_mode_{i}", "any"), "bad_extensions": exts}
         if patterns:
             conditions["bad_filename_patterns"] = patterns

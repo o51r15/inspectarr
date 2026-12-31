@@ -49,6 +49,25 @@ class TorrentClientError(Exception):
 log = logging.getLogger("inspectarr")
 
 
+# What a client calls a torrent's state -> the group the pages show and filter
+# by. qBittorrent has its own names; Transmission and Deluge use plain ones.
+STATE_GROUPS = {
+    "downloading": ("downloading", "metaDL", "forcedMetaDL", "allocating", "forcedDL"),
+    "seeding":     ("seeding", "uploading", "forcedUP"),
+    "paused":      ("stopped", "paused", "pausedDL", "pausedUP", "stoppedDL", "stoppedUP"),
+    "stalled":     ("stalled", "stalledDL", "stalledUP"),
+    "error":       ("error", "missingFiles", "unknown"),
+    "checking":    ("checking", "checkingDL", "checkingUP", "checkingResumeData", "moving"),
+    "queued":      ("queued", "queuedDL", "queuedUP"),
+}
+_GROUP_OF = {state: group for group, states in STATE_GROUPS.items() for state in states}
+
+
+def state_group(state: str) -> str:
+    """The group of a state, "" for one nobody has heard of."""
+    return _GROUP_OF.get(state, "")
+
+
 class AbstractTorrentClient(ABC):
     """Interface that qBittorrent, Transmission, and Deluge clients implement."""
 
