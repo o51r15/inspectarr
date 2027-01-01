@@ -336,6 +336,32 @@ class AbstractTorrentClient(ABC):
                 pass
 
 
+def clear_from_client(torrent_client, infohash: str, arr_removed: bool,
+                      delete_files: bool = True) -> tuple[bool, str]:
+    """
+    Make sure a blocklisted release is gone from the download client.
+
+    arr_removed=True means the arr was already asked to
+    remove it. The client call is then a confirmation with a fallback: wait
+    briefly for the arr's removal to land, delete directly only if it never
+    does. Deleting unconditionally would race the arr and report a failure
+    every time the arr won, because delete_torrent()'s precheck refuses to
+    vouch for deleting a torrent the client no longer holds.
+
+    arr_removed=False means nobody else was asked to, so
+    inspectarr's own verified delete is the only mechanism there is.
+
+    Returns (ok, how). A merely-failed delete comes back as ok=False rather
+    than raising; genuine transport errors still propagate.
+    """
+    if arr_removed:
+        return torrent_client.ensure_deleted(infohash,
+                                             delete_files=delete_files)
+    ok = bool(torrent_client.delete_torrent(infohash,
+                                            delete_files=delete_files))
+    return ok, ("deleted_here" if ok else "delete_failed")
+
+
 def build_torrent_client(config: AppConfig) -> AbstractTorrentClient:
     """
     Factory: return the correct torrent client based on config.torrent_client.

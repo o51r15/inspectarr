@@ -7,6 +7,8 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
 
+from .cases import KEEP_DAYS, CaseStore, import_from_v3
+
 log = logging.getLogger("inspectarr")
 
 
@@ -77,6 +79,8 @@ class StateManager:
         except sqlite3.OperationalError as exc:
             log.warning(f"Could not set SQLite pragmas: {exc}")
         self._init_db()
+        self.cases = CaseStore(self)
+        import_from_v3(self, self.cases)
 
     def close(self):
         """L-03: explicitly close the SQLite connection."""
@@ -343,23 +347,6 @@ class StateManager:
             log.warning(f"Failed to read inspection {inspection_id}: {exc}")
             return None
 
-    def count_quarantine_held(self) -> int:
-        """
-        Releases waiting on a decision; drives the nav badge on every page.
-
-        Uses idx_quarantine_status, so it is an index lookup. Returns 0 on a
-        failed read, but logs it, so a broken badge shows up in Events
-        instead of silently reading "nothing to review".
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                return int(conn.execute(
-                    "SELECT COUNT(*) FROM quarantine WHERE status = 'held'"
-                ).fetchone()[0])
-        except Exception as exc:
-            log.warning(f"Failed to count held quarantine: {exc}")
-            return 0
-
     def get_inspection_reasons(self, inspection_id: str) -> list[dict]:
         """Evidence rows for one inspection, in the order they fired."""
         try:
@@ -377,252 +364,13 @@ class StateManager:
     # quarantine
     # ------------------------------------------------------------------
 
-    def add_quarantine(self, record: dict) -> bool:
-        """
-        Hold a torrent for review.
-
-        INSERT OR REPLACE on the hash: a torrent already held that matches
-        again should have its hold refreshed, not duplicated into a second
-        row the user must resolve twice.
-
-        Never raises -- a bookkeeping failure must not abort a scan.
-        """
-        import json as _json
-        cols = ["hash", "inspection_id", "torrent_name", "category",
-                "rule_name", "arr_app", "risk_level", "risk_score",
-                "bad_files", "quarantined_at", "expires_at", "status",
-                "resolution", "resolved_at", "paused_ok"]
-        row = {c: record.get(c) for c in cols}
-        if not row["hash"]:
-            log.warning("add_quarantine: missing hash")
-            return False
-        row["quarantined_at"] = row["quarantined_at"] or _now_iso()
-        row["status"] = row["status"] or "held"
-        if isinstance(row["bad_files"], (list, tuple)):
-            row["bad_files"] = _json.dumps(list(row["bad_files"]))
-        if row["paused_ok"] is not None:
-            row["paused_ok"] = int(bool(row["paused_ok"]))
-        try:
-            with self._lock, self._conn() as conn:
-                conn.execute(
-                    f"INSERT OR REPLACE INTO quarantine ({', '.join(cols)}) "
-                    f"VALUES ({', '.join('?' for _ in cols)})",
-                    tuple(row[c] for c in cols),
-                )
-                conn.commit()
-            return True
-        except Exception as exc:
-            log.warning(f"Failed to quarantine {row['hash']}: {exc}")
-            return False
-
-    def get_quarantine(self, status: str = "held", limit: int = 200) -> list[dict]:
-        """Quarantine entries, newest first. status=None returns every row."""
-        import json as _json
-        try:
-            with self._lock, self._conn() as conn:
-                if status:
-                    rows = conn.execute(
-                        "SELECT * FROM quarantine WHERE status = ? "
-                        "ORDER BY quarantined_at DESC LIMIT ?",
-                        (status, limit),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        "SELECT * FROM quarantine "
-                        "ORDER BY quarantined_at DESC LIMIT ?", (limit,),
-                    ).fetchall()
-            out = []
-            for r in rows:
-                d = dict(r)
-                try:
-                    d["bad_files"] = _json.loads(d.get("bad_files") or "[]")
-                except Exception:
-                    d["bad_files"] = []
-                out.append(d)
-            return out
-        except Exception as exc:
-            log.warning(f"Failed to read quarantine: {exc}")
-            return []
-
-    def get_quarantine_entry(self, hash: str) -> dict | None:
-        import json as _json
-        try:
-            with self._lock, self._conn() as conn:
-                row = conn.execute(
-                    "SELECT * FROM quarantine WHERE hash = ?", (hash,)
-                ).fetchone()
-            if not row:
-                return None
-            d = dict(row)
-            try:
-                d["bad_files"] = _json.loads(d.get("bad_files") or "[]")
-            except Exception:
-                d["bad_files"] = []
-            return d
-        except Exception as exc:
-            log.warning(f"Failed to read quarantine entry {hash}: {exc}")
-            return None
-
-    def resolve_quarantine(self, hash: str, status: str,
-                           resolution: str = None) -> bool:
-        """
-        Close out a hold. `status` records the outcome (released, remediated,
-        kept, expired) and `resolution` says why, so the row remains a
-        readable audit trail rather than just disappearing.
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                cur = conn.execute(
-                    "UPDATE quarantine SET status = ?, resolution = ?, "
-                    "resolved_at = ? WHERE hash = ?",
-                    (status, resolution, _now_iso(), hash),
-                )
-                conn.commit()
-            return cur.rowcount > 0
-        except Exception as exc:
-            log.warning(f"Failed to resolve quarantine {hash}: {exc}")
-            return False
-
-    def get_expired_quarantine(self) -> list[dict]:
-        """
-        Held entries whose expires_at has passed.
-
-        NULL expires_at means hold indefinitely and is never returned -- the
-        conservative default must not be swept up by the timeout worker.
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM quarantine WHERE status = 'held' "
-                    "AND expires_at IS NOT NULL AND expires_at <= ? "
-                    "ORDER BY expires_at", (_now_iso(),),
-                ).fetchall()
-            return [dict(r) for r in rows]
-        except Exception as exc:
-            log.warning(f"Failed to read expired quarantine: {exc}")
-            return []
-
-    def clear_quarantine_expiry(self, hash: str) -> bool:
-        """
-        Keep the hold, drop its timer.
-
-        Needed when the operating mode forbids the deletion a timeout would
-        otherwise perform: the entry must stay on the review queue for a
-        person, but must stop re-firing the timer on every pass.
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                conn.execute(
-                    "UPDATE quarantine SET expires_at = NULL "
-                    "WHERE hash = ? AND status = 'held'", (hash,))
-            return True
-        except Exception as exc:
-            log.warning(f"clear_quarantine_expiry failed: {exc}")
-            return False
-
     # Why a hold ended when nobody decided anything about the release.
-    VANISHED = "torrent no longer present in the client"
-    WATCH_ONLY = "let go because Watch only holds nothing"
-
-    def is_decided(self, hash: str) -> bool:
-        """
-        True once a hold on this torrent was released or kept paused, by a
-        person or by the release timer they set. A hash names exact contents,
-        so the answer stays right for as long as the torrent exists; without
-        this the next scan found the same files and held it all over again.
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                row = conn.execute(
-                    "SELECT 1 FROM quarantine WHERE hash = ? "
-                    "AND status IN ('released', 'kept') "
-                    "AND COALESCE(resolution, '') NOT IN (?, ?)",
-                    (hash, self.VANISHED, self.WATCH_ONLY)).fetchone()
-            return row is not None
-        except Exception as exc:
-            log.warning(f"is_decided failed for {hash}: {exc}")
-            return False
-
     # ------------------------------------------------------------------
     # pending_blocklists -- deleted while the arr was down, still to be
     # blocklisted there. Kept apart from retry_queue on purpose: a retry owns
     # its torrent and makes the scan skip it, but this torrent is gone, and if
     # it comes back it must be checked like any other.
     # ------------------------------------------------------------------
-
-    BLOCKLIST_GIVE_UP = timedelta(days=7)
-
-    def queue_blocklist(self, hash: str, torrent_name: str, arr_app: str, reason: str) -> None:
-        """Try this blocklist again later: after 5, 10, 20... minutes, at most 6 hours apart."""
-        now = _now_dt()
-        with self._lock, self._conn() as conn:
-            row = conn.execute("SELECT attempts, created_at FROM pending_blocklists WHERE hash = ?",
-                               (hash,)).fetchone()
-            attempts = (row["attempts"] + 1) if row else 1
-            wait = min(5 * 2 ** min(attempts - 1, 10), 360)
-            conn.execute(
-                "INSERT OR REPLACE INTO pending_blocklists "
-                "(hash, torrent_name, arr_app, attempts, created_at, next_attempt, last_error) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (hash, torrent_name, arr_app, attempts, row["created_at"] if row else now.isoformat(),
-                 (now + timedelta(minutes=wait)).isoformat(), reason))
-            conn.commit()
-
-    def get_due_blocklists(self) -> list[dict]:
-        with self._lock, self._conn() as conn:
-            rows = conn.execute("SELECT * FROM pending_blocklists WHERE next_attempt <= ? "
-                                "ORDER BY created_at", (_now_iso(),)).fetchall()
-        return [dict(r) for r in rows]
-
-    def count_pending_blocklists(self) -> int:
-        with self._lock, self._conn() as conn:
-            return int(conn.execute("SELECT COUNT(*) FROM pending_blocklists").fetchone()[0])
-
-    def finish_blocklist(self, hash: str, done: bool) -> None:
-        """Take it off the list; `done` also corrects what was recorded for the deletion."""
-        with self._lock, self._conn() as conn:
-            conn.execute("DELETE FROM pending_blocklists WHERE hash = ?", (hash,))
-            if done:
-                conn.execute("UPDATE processed_hashes SET arr_success = 1 WHERE hash = ?", (hash,))
-            conn.commit()
-
-    def next_due(self, retries: bool = True, max_attempts: int = 10,
-                 blocklists: bool = True, holds: bool = True) -> str | None:
-        """When the next open item (retry, hold with a timer, blocklist to
-        finish) wants a scan. None when nothing is waiting."""
-        with self._lock, self._conn() as conn:
-            found = []
-            if holds:
-                found.append(conn.execute("SELECT MIN(expires_at) FROM quarantine WHERE status = 'held' "
-                                  "AND expires_at IS NOT NULL").fetchone()[0])
-            if blocklists:
-                found.append(conn.execute(
-                    "SELECT MIN(next_attempt) FROM pending_blocklists").fetchone()[0])
-            if retries:
-                found.append(conn.execute(
-                    "SELECT MIN(next_attempt) FROM retry_queue WHERE resolved = 0 AND attempt_count < ?",
-                    (max_attempts,)).fetchone()[0])
-        return min((f for f in found if f), default=None)
-
-    def has_active_quarantine(self, hash: str) -> bool:
-        """
-        True while a torrent is held.
-
-        The scan loop needs this for the same reason it needs
-        has_active_retry(): without it, every pass would re-evaluate and
-        re-hold a torrent that is already sitting in the queue awaiting a
-        human decision.
-        """
-        try:
-            with self._lock, self._conn() as conn:
-                row = conn.execute(
-                    "SELECT 1 FROM quarantine WHERE hash = ? AND status = 'held'",
-                    (hash,),
-                ).fetchone()
-            return row is not None
-        except Exception as exc:
-            log.warning(f"has_active_quarantine failed for {hash}: {exc}")
-            return False
 
     # ------------------------------------------------------------------
     # notices
@@ -1182,31 +930,6 @@ class StateManager:
     def _init_db(self):
         with self._lock, self._conn() as conn:
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS processed_hashes (
-                    hash         TEXT PRIMARY KEY,
-                    torrent_name TEXT,
-                    category     TEXT,
-                    rule_name    TEXT,
-                    action       TEXT,
-                    actioned_at  TEXT,
-                    arr_success  INTEGER,
-                    qbit_success INTEGER
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS retry_queue (
-                    hash           TEXT PRIMARY KEY,
-                    torrent_name   TEXT,
-                    category       TEXT,
-                    rule_name      TEXT,
-                    attempt_count  INTEGER DEFAULT 0,
-                    last_attempt   TEXT,
-                    next_attempt   TEXT,
-                    failure_reason TEXT,
-                    resolved       INTEGER DEFAULT 0
-                )
-            """)
-            conn.execute("""
                 CREATE TABLE IF NOT EXISTS run_history (
                     id               INTEGER PRIMARY KEY AUTOINCREMENT,
                     scan_start       TEXT,
@@ -1325,29 +1048,6 @@ class StateManager:
             # paused_ok records whether the pause actually succeeded. If the
             # client refused, the torrent is still downloading and the UI must
             # say so rather than implying it is safely held.
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS quarantine (
-                    hash           TEXT PRIMARY KEY,
-                    inspection_id  TEXT,
-                    torrent_name   TEXT,
-                    category       TEXT,
-                    rule_name      TEXT,
-                    arr_app        TEXT,
-                    risk_level     TEXT,
-                    risk_score     INTEGER,
-                    bad_files      TEXT,
-                    quarantined_at TEXT NOT NULL,
-                    expires_at     TEXT,
-                    status         TEXT NOT NULL DEFAULT 'held',
-                    resolution     TEXT,
-                    resolved_at    TEXT,
-                    paused_ok      INTEGER
-                )
-            """)
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_quarantine_status
-                ON quarantine (status, quarantined_at DESC)
-            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS validated_models (
                     model           TEXT NOT NULL,
@@ -1591,17 +1291,6 @@ class StateManager:
                     data       TEXT NOT NULL
                 )
             """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS pending_blocklists (
-                    hash         TEXT PRIMARY KEY,
-                    torrent_name TEXT,
-                    arr_app      TEXT NOT NULL,
-                    attempts     INTEGER NOT NULL,
-                    created_at   TEXT NOT NULL,
-                    next_attempt TEXT NOT NULL,
-                    last_error   TEXT
-                )
-            """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_events_time ON events (timestamp)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_events_level ON events (level, id)")
             conn.commit()
@@ -1719,84 +1408,9 @@ class StateManager:
     # processed_hashes
     # ------------------------------------------------------------------
 
-    def record_action(
-        self, hash: str, torrent_name: str, category: str,
-        rule_name: str, action: str, arr_success: bool, qbit_success: bool
-    ):
-        with self._lock, self._conn() as conn:
-            conn.execute("""
-                INSERT OR REPLACE INTO processed_hashes
-                    (hash, torrent_name, category, rule_name, action,
-                     actioned_at, arr_success, qbit_success)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (hash, torrent_name, category, rule_name, action,
-                  _now_iso(), int(arr_success), int(qbit_success)))
-            conn.commit()
-
     # ------------------------------------------------------------------
     # retry_queue
     # ------------------------------------------------------------------
-
-    def queue_retry(
-        self, hash: str, torrent_name: str, category: str,
-        rule_name: str, failure_reason: str, interval_seconds: int
-    ) -> int:
-        """Upsert a retry entry. Returns the new attempt_count."""
-        with self._lock, self._conn() as conn:
-            existing = conn.execute(
-                "SELECT attempt_count FROM retry_queue WHERE hash = ?", (hash,)
-            ).fetchone()
-            count = (existing["attempt_count"] + 1) if existing else 1
-            now = _now_dt()
-            next_dt = (now + timedelta(seconds=interval_seconds)).isoformat()
-            conn.execute("""
-                INSERT OR REPLACE INTO retry_queue
-                    (hash, torrent_name, category, rule_name, attempt_count,
-                     last_attempt, next_attempt, failure_reason, resolved)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-            """, (hash, torrent_name, category, rule_name, count,
-                  now.isoformat(), next_dt, failure_reason))
-            conn.commit()
-        return count
-
-    def get_due_retries(self, max_attempts: int) -> list[dict]:
-        """
-        Return retry entries that are due and NOT yet exhausted.
-        Exhausted entries (attempt_count >= max_attempts) are excluded so we
-        stop hammering them — they remain in the table as a permanent record.
-        """
-        with self._lock, self._conn() as conn:
-            rows = conn.execute("""
-                SELECT * FROM retry_queue
-                WHERE resolved = 0
-                  AND next_attempt <= ?
-                  AND attempt_count < ?
-            """, (_now_iso(), max_attempts)).fetchall()
-        return [dict(r) for r in rows]
-
-    def get_all_unresolved_retries(self) -> list[dict]:
-        """
-        Return ALL unresolved retries regardless of timing or attempt count.
-        Used by --retry-now to force-flush everything including exhausted entries.
-        """
-        with self._lock, self._conn() as conn:
-            rows = conn.execute(
-                "SELECT * FROM retry_queue WHERE resolved = 0"
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def has_active_retry(self, hash: str) -> bool:
-        """
-        True if an unresolved retry entry exists for this hash (pending OR
-        exhausted). Used so the normal scan skips it and lets the retry queue
-        own the timing — preventing reprocessing on every poll cycle.
-        """
-        with self._lock, self._conn() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM retry_queue WHERE hash = ? AND resolved = 0",
-                (hash,)
-            ).fetchone()
-        return row is not None
 
     def get_retry_count(self, hash: str) -> int:
         with self._lock, self._conn() as conn:
@@ -1804,14 +1418,6 @@ class StateManager:
                 "SELECT attempt_count FROM retry_queue WHERE hash = ?", (hash,)
             ).fetchone()
         return row["attempt_count"] if row else 0
-
-    def resolve_retry(self, hash: str):
-        with self._lock, self._conn() as conn:
-            conn.execute(
-                "UPDATE retry_queue SET resolved = 1 WHERE hash = ?", (hash,)
-            )
-            conn.commit()
-
 
     # ------------------------------------------------------------------
     # run_history
@@ -1871,41 +1477,6 @@ class StateManager:
                     entry["last_flagged"] = None
             results.append(entry)
         return results
-
-    def get_total_stats(self) -> dict:
-        """Return lifetime totals from processed_hashes (canonical record)."""
-        with self._lock, self._conn() as conn:
-            row = conn.execute("""
-                SELECT COUNT(*) AS total FROM processed_hashes
-            """).fetchone()
-        total = row["total"] if row else 0
-        return {"total_flagged": total, "total_actioned": total}
-
-    def get_last_flagged_torrent(self) -> dict | None:
-        """Return the most recently flagged torrent from processed_hashes."""
-        with self._lock, self._conn() as conn:
-            row = conn.execute("""
-                SELECT torrent_name, rule_name, actioned_at
-                FROM processed_hashes
-                ORDER BY actioned_at DESC LIMIT 1
-            """).fetchone()
-        if not row:
-            return None
-        return {
-            "torrent_name": row["torrent_name"],
-            "rule":         row["rule_name"],
-            "timestamp":    row["actioned_at"],
-        }
-
-    def get_flagged_history(self, limit: int = 50) -> list[dict]:
-        """Return the most recent flagged torrents from processed_hashes."""
-        with self._lock, self._conn() as conn:
-            rows = conn.execute("""
-                SELECT torrent_name, rule_name, actioned_at
-                FROM processed_hashes
-                ORDER BY actioned_at DESC LIMIT ?
-            """, (limit,)).fetchall()
-        return [dict(r) for r in rows]
 
     def get_last_detection(self) -> dict | None:
         """
@@ -2438,17 +2009,32 @@ class StateManager:
     # Retention + log
     # ------------------------------------------------------------------
 
+    def mark_blocked(self, inspection_id: str | None) -> None:
+        """The arr was down when this was deleted; now it has blocked it."""
+        with self._lock, self._conn() as conn:
+            conn.execute("UPDATE inspections SET arr_success = 1, action_detail = NULL WHERE inspection_id = ?",
+                         (inspection_id,))
+            conn.commit()
+
+    def prune_seen(self, present: set[str]):
+        """Forget which indexer served a torrent, a year after it was first
+        seen, unless it is still in the client: it would be counted again."""
+        cutoff = (_now_dt() - timedelta(days=max(self.retention_days, KEEP_DAYS))).isoformat()
+        with self._lock, self._conn() as conn:
+            old = [r[0] for r in conn.execute("SELECT hash FROM seen_torrents WHERE first_seen < ?", (cutoff,))]
+            conn.executemany("DELETE FROM seen_torrents WHERE hash = ?", [(h,) for h in old if h not in present])
+            conn.commit()
+
     def prune_old_records(self):
         cutoff = (_now_dt() - timedelta(days=self.retention_days)).isoformat()
         with self._lock, self._conn() as conn:
-            conn.execute(
-                "DELETE FROM processed_hashes WHERE actioned_at < ?", (cutoff,)
-            )
-            conn.execute(
-                "DELETE FROM retry_queue WHERE last_attempt < ? AND resolved = 1",
-                (cutoff,)
-            )
             conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
+            # What was caught is worth more than the event log: a year at least.
+            year = (_now_dt() - timedelta(days=max(self.retention_days, KEEP_DAYS))).isoformat()
+            conn.execute("DELETE FROM inspection_reasons WHERE inspection_id IN "
+                         "(SELECT inspection_id FROM inspections WHERE created_at < ?)", (year,))
+            conn.execute("DELETE FROM inspections WHERE created_at < ?", (year,))
+            conn.execute("DELETE FROM replacements WHERE resolved_at < ?", (year,))
             conn.commit()
         self.prune_llm_scoring_log(self.retention_days)
         self.prune_llm_cache(24 * self.retention_days)     # far beyond any cache lifetime

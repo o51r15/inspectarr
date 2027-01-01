@@ -224,7 +224,7 @@ def test_the_severity_bands(world, floor, delete_from, exe, rar):
     def fate(name):
         return "gone" if name not in world.client.names() else "held" if name in held else "left"
     assert (fate("With.Exe"), fate("With.Rar")) == (exe, rar)
-    assert [c[0] for c in world.client.changes] == ["delete"] * (exe, rar).count("gone") + ["stop"] * (rar == "held")
+    assert sorted(c[0] for c in world.client.changes) == ["delete"] * (exe, rar).count("gone") + ["stop"] * (rar == "held")
 
 
 # --- holding for review ----------------------------------------------------------------------------------

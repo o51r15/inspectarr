@@ -11,6 +11,9 @@ logic that pauses, resumes and deletes is not touched by this page.
 """
 from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request
 
+from core.cases import HELD
+from core.config import load_config
+from core.decide import Policy, timer_ran_out
 from ui.overview import outcome_label, risk_tone
 
 activity_bp = Blueprint("activity", __name__)
@@ -32,20 +35,20 @@ def _state():
 @activity_bp.route("/activity")
 def activity_root():
     state = _state()
-    held = state.count_quarantine_held() if state else 0
+    held = state.cases.count(HELD) if state else 0
     return redirect("/activity/review" if held else "/activity/history")
 
 
 @activity_bp.route("/activity/review")
 def review():
     state = _state()
-    held = state.get_quarantine("held") if state else []
-    for q in held:
-        q["risk_tone"] = risk_tone(q.get("risk_level"))
-    recent = [q for q in (state.get_quarantine(None, limit=50) if state else [])
-              if q.get("status") != "held"][:15]
-    return render_template("activity_review.html", held=held, recent=recent,
-                           mode=current_app.config["READ_OPERATING_MODE"]())
+    held = state.cases.held() if state else []
+    try:
+        timer = timer_ran_out(Policy.of(load_config(current_app.config["CONFIG_PATH"])))
+    except Exception:
+        timer = None                                          # the page matters more than this detail
+    return render_template("activity_review.html", held=held, recent=state.cases.decided() if state else [],
+                           risk_tone=risk_tone, timer=timer, mode=current_app.config["READ_OPERATING_MODE"]())
 
 
 @activity_bp.route("/activity/history")

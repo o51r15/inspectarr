@@ -185,36 +185,30 @@ class AbstractArrClient(ABC):
     # Orchestration
     # ------------------------------------------------------------------
 
-    def blocklist_with_route(self, infohash: str) -> tuple[bool, str]:
+    def block(self, infohash: str) -> tuple[str, bool]:
         """
-        Orchestrate blocklisting and report WHICH route was used, because the
-        route decides whether the download client still needs dealing with.
+        Put this release on the blocklist, so it isn't grabbed again, and have
+        another one searched. Returns (result, asked_to_remove):
 
-        Returns (ok, route):
-          "queue"     -- removed via DELETE /queue, which also removed the
-                         torrent from the download client
-          "history"   -- marked failed via POST /history/failed. The release
-                         is blocklisted, but this endpoint has NO ability to
-                         touch the download client.
-          "untracked" -- the arr has never heard of this infohash (a manual
-                         client add, or history already pruned). Nothing was
-                         asked of the arr, and ok is True so the caller does
-                         not treat it as an arr failure.
+          result            "blocked", or "unknown" when this arr doesn't have
+                            the release: added by hand, or in its queue
+                            without being linked to a series or film. Nothing
+                            lands on the blocklist then, although the arr
+                            answers as if it did.
+          asked_to_remove   it was also asked to remove the torrent from the
+                            download client. Only a queue entry can do that.
+
+        Raises when the arr can't be reached or refuses.
         """
-        queue_item = self.find_in_queue(infohash)
-        if queue_item:
-            return self.blocklist_from_queue(queue_item["id"]), "queue"
-
-        history_item = self.find_in_history(infohash)
-        if history_item:
-            return self.blocklist_from_history(history_item["id"]), "history"
-
-        return True, "untracked"
-
-    def blocklist(self, infohash: str) -> bool:
-        """Bool-only wrapper for callers that do not care about the route."""
-        ok, _route = self.blocklist_with_route(infohash)
-        return ok
+        queued = self.find_in_queue(infohash)
+        if queued:
+            self.blocklist_from_queue(queued["id"])
+            return ("blocked" if self.media_id_of(queued) else "unknown"), True
+        grabbed = self.find_in_history(infohash)
+        if grabbed:
+            self.blocklist_from_history(grabbed["id"])
+            return "blocked", False
+        return "unknown", False
 
     # ------------------------------------------------------------------
     # Per-media history (ROADMAP item 27)

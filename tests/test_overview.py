@@ -62,7 +62,9 @@ def test_no_status_at_all_reads_as_paused():
 # ---- outcome_label: shapes taken from core/scanner.py and the live DB ----
 
 @pytest.mark.parametrize("row,label,tone", [
-    ({"action": "deleted", "decision": "remediate"}, "Removed and blocklisted", "danger"),
+    ({"action": "deleted", "decision": "remediate", "arr_success": 1}, "Removed and blocklisted", "danger"),
+    ({"action": "deleted", "decision": "remediate", "arr_success": 0}, "Removed, not blocklisted", "danger"),
+    ({"action": "deleted", "decision": "remediate", "arr_success": None}, "Removed", "danger"),
     ({"action": "quarantined", "decision": "quarantine"}, "Held for review", "warn"),
     ({"action": "dry_run"}, "Dry run — no action taken", "violet"),
     ({"action": "failed", "decision": "remediate"}, "Action failed — will retry", "danger"),

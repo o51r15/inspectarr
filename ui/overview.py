@@ -94,7 +94,9 @@ def outcome_label(row: dict) -> tuple[str, str]:
     detail = row.get("action_detail") or ""
 
     if action == "deleted":
-        return "Removed and blocklisted", "danger"
+        # 1 blocked; 0 not (yet); nothing: the arr doesn't have the release.
+        return {1: "Removed and blocklisted", 0: "Removed, not blocklisted"}.get(
+            row.get("arr_success"), "Removed"), "danger"
     if action == "quarantined":
         return "Held for review", "warn"
     if action == "dry_run":

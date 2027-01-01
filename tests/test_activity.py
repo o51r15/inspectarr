@@ -15,7 +15,7 @@ def _inspect(st, **kw):
     row = {"inspection_id": str(uuid.uuid4()), "torrent_hash": uuid.uuid4().hex.upper(),
            "torrent_name": "Show.S01E01.1080p", "rule_name": "TV", "category": "tv-sonarr",
            "action": "deleted", "decision": "remediate", "operating_mode": "automatic",
-           "risk_level": "CRITICAL", "indexer": "TestIdx"}
+           "risk_level": "CRITICAL", "indexer": "TestIdx", "arr_success": 1}
     row.update(kw)
     assert st.record_inspection(row, [{"signal": "bad_extension", "detail": ".exe in a TV release",
                                        "file_path": "Show/setup.exe", "severity": "CRITICAL"}])
@@ -38,9 +38,8 @@ def test_overview_lists_recent_catch(app, client):
 
 def test_held_count_shows_in_nav_and_hero(app, client):
     st = _state(app)
-    st.add_quarantine({"hash": "A" * 40, "torrent_name": "Held.One", "rule_name": "TV",
-                       "risk_level": "MEDIUM", "bad_files": ["x.scr"], "paused_ok": 1})
-    assert st.count_quarantine_held() == 1
+    from core.cases import HELD, Case
+    st.cases.save(Case("A" * 40, HELD, name="Held.One", rule="TV", risk_level="MEDIUM", bad_files=["x.scr"]))
     html = client.get("/activity/review").get_data(as_text=True)
     assert "Held.One" in html
     assert 'class="pill"' in html

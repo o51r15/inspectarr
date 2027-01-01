@@ -30,6 +30,33 @@
       row?.querySelectorAll("button").forEach((b) => { b.disabled = false; });
     }
   }
+  /* All of them, one after the other. Stops at the first that fails, so a
+     client that is down doesn't give a screen full of messages. */
+  Actions["q-all"] = async (el) => {
+    const action = el.dataset.decision;
+    const hashes = [...document.querySelectorAll("[data-action='q-release']")].map((b) => b.dataset.hash);
+    const remove = action === "remediate";
+    const ok = await confirmDialog({
+      title: remove ? `Delete all ${hashes.length} releases?` : `Release all ${hashes.length} releases?`,
+      body: remove
+        ? "Each one is blocklisted in your arr app and deleted from the torrent client, with its files. This can't be undone."
+        : "Each one continues downloading, and Inspectarr leaves them alone from now on.",
+      confirm: remove ? "Delete all" : "Release all",
+      tone: remove ? "danger" : undefined,
+    });
+    if (!ok) return;
+    document.querySelectorAll("[data-action^='q-']").forEach((b) => { b.disabled = true; });
+    let done = 0, problem = "";
+    for (const hash of hashes) {
+      el.textContent = `${done + 1} of ${hashes.length}…`;
+      const r = await api("/quarantine/action", { method: "POST", body: { hash, action } });
+      if (!r.ok) { problem = r.message || "Something went wrong"; break; }
+      done += 1;
+    }
+    showToast(problem ? `${done} done, then: ${problem}` : `${done} ${remove ? "deleted" : "released"}`,
+              problem ? "error" : "success", 5000);
+    setTimeout(() => location.reload(), problem ? 4000 : 900);
+  };
   Actions["q-release"] = (el) => decide(el, "release");
   Actions["q-keep"] = (el) => decide(el, "keep");
   Actions["q-remediate"] = (el) => decide(el, "remediate");

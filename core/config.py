@@ -310,6 +310,11 @@ class RemediationConfig:
     # Defaults to release -- a timer expiring is not evidence of guilt.
     quarantine_timeout_action: str = "release"
 
+    # When one scan wants to delete more than this, it deletes none of them
+    # and holds them all for review: that many at once points at a rule that
+    # matches too much. 0 = no limit.
+    max_deletions_per_scan: int = 25
+
     # Operating mode (ROADMAP item 26): a CEILING on how far the system may
     # act, applied AFTER the thresholds above have chosen a band.
     #
@@ -833,6 +838,8 @@ def _parse_config(raw: dict, validate: bool = True) -> AppConfig:
             rem_raw.get("quarantine_timeout_minutes"), 0),
         quarantine_timeout_action=str(
             rem_raw.get("quarantine_timeout_action", "release")).lower(),
+        max_deletions_per_scan=max(0, _as_int(
+            rem_raw.get("max_deletions_per_scan"), 25)),
         # Not defaulted through .get() alone: an explicitly empty
         # `operating_mode:` in YAML parses as None, and `or` catches that
         # where a bare default would not. Same class of bug as B-07.

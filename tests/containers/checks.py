@@ -64,7 +64,7 @@ def scanner(settings, db):
     from core.scanner import Scanner
     from core.state import StateManager
     s = Scanner(_parse_config(copy.deepcopy(settings)), StateManager(db, db + ".log", 30))
-    s.notifier = Quiet()
+    s.notifier = s.actions.notifier = Quiet()
     return s
 
 
@@ -122,20 +122,17 @@ def client(kind):
 
     s = scanner(settings(kind, "monitor", "tv"), "/tmp/a.db")
     ok("Watch only changes nothing", s.run_scan()["flagged"] == 1 and state() not in ("paused", None), state())
-    s.config.remediation.operating_mode = "quarantine"
+    s = scanner(settings(kind, "quarantine", "tv"), "/tmp/a.db")
     s.run_scan()
     ok("review mode pauses it", bool(wait(lambda: state() == "paused", 15)), state())
-    s.qbit.resume_torrent(BAD)
-    s.state.resolve_quarantine(BAD, "released", "test")
+    s.actions.let_go(s.cases.get(BAD), by="person")
     s.run_scan()
     time.sleep(2)
-    ok("a release stays released", state() != "paused" and not s.state.has_active_quarantine(BAD), state())
+    ok("a release stays released", state() != "paused" and s.cases.get(BAD).state == "allowed", state())
 
     s = scanner(settings(kind, "automatic", "tv"), "/tmp/b.db")
-    s.arr = None
-    import core.scanner
-    core.scanner._build_arr_client = lambda app, cfg: type("NoArr", (), {
-        "MEDIA_HISTORY_VERIFIED": False, "blocklist_with_route": lambda self, h: (True, "untracked")})()
+    import core.actions
+    core.actions.build_arr_client = lambda app, cfg: type("NoArr", (), {"block": lambda self, h: ("unknown", False)})()
     ok("automatic removes it", s.run_scan()["actioned"] == 1)
     ok("only that one is gone", [t["hash"] for t in c.get_all_torrents()] == [GOOD], c.get_all_torrents())
     ok("deleting what isn't there is not called a success", c.delete_torrent(BAD, verify_timeout=3) is False)
@@ -178,11 +175,12 @@ def sonarr(step):
         c._req("POST", "/api/v2/torrents/add", data={"category": "tv-sonarr"}, files={"torrents": ("t", BAD2_FILE)})
         wait(lambda: len(c.get_all_torrents()) == 2, 20)
         ok("removed although Sonarr is down", s.run_scan()["actioned"] == 1)
-        ok("noted for later", s.state.count_pending_blocklists() == 1)
+        ok("noted for later", s.cases.get(BAD2).blocked == "waiting", s.cases.get(BAD2))
     if step == "back":
-        s.state._db.execute("UPDATE pending_blocklists SET next_attempt = '2020-01-01T00:00:00+00:00'")
+        s.state._db.execute("UPDATE cases SET block_next = '2020-01-01T00:00:00+00:00'")
         s.state._db.commit()
-        ok("blocked now", s.process_pending_blocklists() == 1 and s.state.count_pending_blocklists() == 0)
+        s.run_scan()
+        ok("blocked now", s.cases.get(BAD2).blocked == "blocked", s.cases.get(BAD2))
         ok("Sonarr has both on its blocklist", bool(wait(lambda: blocklist() == 2, 20)), blocklist())
 
 
@@ -222,7 +220,7 @@ def radarr():
     ok("connects", bool(wait(RadarrClient(url, KEY).test_connection, 120)))
     ok("a wrong key fails the test", RadarrClient(url, "wrong").test_connection() is False)
     ok("another app's address fails the test", SonarrClient(url, KEY).test_connection() is False)
-    ok("knows when it has never seen a release", RadarrClient(url, KEY).blocklist_with_route(BAD) == (True, "untracked"))
+    ok("knows when it has never seen a release", RadarrClient(url, KEY).block(BAD) == ("unknown", False))
 
 
 def prowlarr():

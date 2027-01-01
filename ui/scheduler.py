@@ -104,7 +104,10 @@ class Scheduler:
             # processed_hashes (survives container recreations).
             self.last_detection = self._state.get_last_detection()
             if not self.last_detection:
-                self.last_detection = self._state.get_last_flagged_torrent()
+                last = self._state.get_inspections(limit=1)
+                self.last_detection = last and {"torrent_name": last[0]["torrent_name"],
+                                                "rule": last[0]["rule_name"],
+                                                "timestamp": last[0]["created_at"]} or None
 
     # ------------------------------------------------------------------
     # Public controls
@@ -205,7 +208,7 @@ class Scheduler:
         else:
             self._empty_looks = 0
         try:
-            due = self._state.next_due(**limits)
+            due = self._state.cases.next_due(**limits)
         except Exception as exc:
             log.warning("Could not check for waiting retries and timers: %s", exc)
             due = None
@@ -226,12 +229,8 @@ class Scheduler:
         try:
             from core.config import load_config
             cfg = load_config(self.config_path)
-            # Watching only: retries and blocklists wait, so no scan for them.
-            acting = not cfg.dry_run and cfg.remediation.operating_mode != "monitor"
-            return {"webhooks": cfg.scanning.webhooks.enabled,
-                    "retries": acting and cfg.retry.enabled,
-                    "max_attempts": cfg.retry.max_attempts, "blocklists": acting,
-                    "holds": not cfg.dry_run}
+            return {"webhooks": cfg.scanning.webhooks.enabled, "dry_run": cfg.dry_run,
+                    "watching": cfg.remediation.operating_mode == "monitor"}
         except Exception:
             return {}
 
@@ -250,7 +249,8 @@ class Scheduler:
             return self._scanning
 
     def get_status(self) -> dict:
-        totals = self._state.get_total_stats() if self._state else {}
+        caught = self._state.count_inspections() if self._state else 0
+        removed = self._state.count_inspections(action="deleted") if self._state else 0
         with self._lock:
             return {
                 "running":        self.running,
@@ -260,8 +260,8 @@ class Scheduler:
                 "last_result":    self.last_result,
                 "last_detection": self.last_detection,
                 "run_history":    list(self.run_history),
-                "total_flagged":  totals.get("total_flagged", 0),
-                "total_actioned": totals.get("total_actioned", 0),
+                "total_flagged":  caught,
+                "total_actioned": removed,
             }
 
 
@@ -366,25 +366,7 @@ class Scheduler:
             # IMP-3: pass shared StateManager to avoid new SQLite connection per cycle
             scanner = Scanner(config, state=self._state)
             if is_first:
-                scanner.startup()      # full startup + one notification
-            else:
-                scanner.prepare()      # prune only, no notification
-            if config.retry.enabled:
-                # BUG-04 (documented): retries that succeed here do NOT update
-                # the originating scan's run_history actioned count — that row
-                # permanently shows actioned=0. Expected; see _process_one_retry.
-                scanner.process_retries()
-            # Runs before the scan so an expired hold is resolved before the
-            # same torrent is re-evaluated, and so a release takes effect
-            # promptly rather than waiting a full extra cycle.
-            try:
-                scanner.process_pending_blocklists()
-                scanner.process_quarantine_timeouts()
-                scanner.process_replacement_watches()
-            except Exception as exc:
-                # Never let timeout bookkeeping abort the scan itself.
-                print(f"Quarantine timeout sweep failed: {exc}",
-                      file=sys.stderr)
+                scanner.startup()
             stats = scanner.run_scan()
         except Exception as exc:
             result["error"] = str(exc)

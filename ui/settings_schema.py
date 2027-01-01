@@ -120,6 +120,8 @@ FIELDS: list[Field] = [
     F("remediation_remediate_at", ("remediation", "remediate_at"), "str", clean=_upper),
     F("remediation_quarantine_timeout", ("remediation", "quarantine_timeout_minutes"), "int",
       label="Quarantine timeout (minutes)", lo=0),
+    F("remediation_max_deletions", ("remediation", "max_deletions_per_scan"), "int",
+      label="Most deletions in one scan", lo=0, hi=10000),
     F("remediation_timeout_action", ("remediation", "quarantine_timeout_action"), "str", clean=_lower),
     # Blank keeps the stored mode, never "automatic": a POST that omits it
     # must not silently promote a monitor-mode install to full deletion.

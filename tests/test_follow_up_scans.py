@@ -13,7 +13,7 @@ from ui.scheduler import Scheduler
 
 class State:
     def __init__(self, due=None):
-        self.due = due
+        self.due, self.cases = due, self
 
     def next_due(self, **limits):
         return self.due
@@ -26,7 +26,7 @@ def scheduler(monkeypatch):
     s.armed = []
     monkeypatch.setattr(s, "_start_timer", lambda seconds: s.armed.append(seconds))
     monkeypatch.setattr(s, "_is_polling_enabled", lambda: False)
-    monkeypatch.setattr(s, "_follow_up_settings", lambda: {"webhooks": True, "retries": True})
+    monkeypatch.setattr(s, "_follow_up_settings", lambda: {"webhooks": True, "dry_run": False, "watching": False})
     return s
 
 
@@ -88,7 +88,7 @@ def test_a_scan_that_could_not_reach_the_client_is_repeated(scheduler):
 
 
 def test_someone_who_scans_by_hand_gets_no_extra_looks(scheduler, monkeypatch):
-    monkeypatch.setattr(scheduler, "_follow_up_settings", lambda: {"webhooks": False})
+    monkeypatch.setattr(scheduler, "_follow_up_settings", lambda: {"webhooks": False, "dry_run": False, "watching": False})
     scheduler._arrange_follow_up({"no_file_list": 1})
     scheduler._arrange_follow_up(None)
     assert scheduler.armed == []
@@ -128,16 +128,16 @@ def test_a_running_schedule_needs_no_follow_ups(scheduler, monkeypatch):
 
 
 def test_next_due_reads_every_open_item(tmp_path):
+    from core.cases import HELD, NOTED, REMOVED, REMOVING, WAITING, Case
     from core.state import StateManager
-    st = StateManager(str(tmp_path / "s.db"), str(tmp_path / "l"), 30)
-    assert st.next_due() is None
-    st.queue_blocklist("a" * 40, "n", "sonarr", "down")
-    first = st.next_due()
-    assert first
-    st.queue_retry("b" * 40, "n", "c", "r", "x", 1)
-    assert st.next_due() < first
-    assert st.next_due(retries=False) == first
-    assert st.next_due(retries=False, blocklists=False) is None
-    st.add_quarantine({"hash": "c" * 40, "torrent_name": "n", "status": "held", "expires_at": first})
-    assert st.next_due(retries=False, blocklists=False) == first
-    assert st.next_due(retries=False, blocklists=False, holds=False) is None
+    cases = StateManager(str(tmp_path / "s.db"), str(tmp_path / "l"), 30).cases
+    cases.save(Case("n", NOTED))
+    assert cases.next_due() is None
+    cases.save(Case("a", REMOVED, blocked=WAITING, block_next=_in(30)))
+    cases.save(Case("b", REMOVING, next_try=_in(20)))
+    cases.save(Case("c", HELD, expires_at=_in(40)))
+    first = cases.next_due()
+    assert first == cases.get("b").next_try
+    # Watching only: nothing is deleted or blocked, but holds do end.
+    assert cases.next_due(watching=True) == cases.get("c").expires_at
+    assert cases.next_due(dry_run=True) is None

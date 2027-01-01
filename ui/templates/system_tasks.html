@@ -56,10 +56,10 @@
         <tbody>
         {% for r in retry_entries %}
           <tr>
-            <td class="cell-truncate" title="{{ r.torrent_name }}"><div class="truncate font-medium">{{ r.torrent_name }}</div><div class="text-xs text-dim">{{ r.rule_name }}</div></td>
-            <td class="num">{{ r.attempt_count }}</td>
-            <td class="hide-sm text-sm nowrap">{{ time(r.next_attempt) }}</td>
-            <td class="hide-sm text-sm text-muted cell-truncate" title="{{ r.failure_reason }}">{{ r.failure_reason }}</td>
+            <td class="cell-truncate" title="{{ r.name }}"><div class="truncate font-medium">{{ r.name }}</div><div class="text-xs text-dim">{{ r.rule }}</div></td>
+            <td class="num">{{ r.attempts }}</td>
+            <td class="hide-sm text-sm nowrap">{{ time(r.next_try) }}</td>
+            <td class="hide-sm text-sm text-muted cell-truncate" title="{{ r.last_error }}">{{ r.last_error }}</td>
           </tr>
         {% endfor %}
         </tbody>

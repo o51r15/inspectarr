@@ -135,19 +135,6 @@ def _run_connection_test(args) -> int:
     return 0
 
 
-def _run_periodic_sweeps(scanner) -> None:
-    """
-    The between-scan housekeeping both entry points owe.
-
-    Kept as one function so the daemon and the one-shot path cannot drift
-    apart -- they already had, which is how the one-shot path ended up never
-    advancing a replacement watch.
-    """
-    scanner.process_pending_blocklists()
-    scanner.process_quarantine_timeouts()
-    scanner.process_replacement_watches()
-
-
 def _run_daemon(args):
     """Headless scan loop — no web UI, just scan → sleep → repeat."""
     import signal
@@ -155,17 +142,18 @@ def _run_daemon(args):
     from core.config import load_config
     from core.scanner import Scanner
 
-    try:
+    def settings():
         config = load_config(_settings(args))
+        config.dry_run = config.dry_run or args.dry_run
+        return config
+
+    try:
+        config = settings()
     except Exception as exc:
         print(f"ERROR: Failed to load config: {exc}")
         sys.exit(1)
 
-    if args.dry_run:
-        config.dry_run = True
-
-    interval = config.scanning.polling.interval_seconds
-    print(f"inspectarr daemon starting — scanning every {interval}s")
+    print(f"inspectarr daemon starting — scanning every {config.scanning.polling.interval_seconds}s")
     print("Press Ctrl+C to stop")
 
     _running = True
@@ -183,15 +171,14 @@ def _run_daemon(args):
 
     while _running:
         try:
-            if config.retry.enabled:
-                scanner.process_retries()
-            _run_periodic_sweeps(scanner)
-            scanner.run_scan()
+            # Read every round, so a change in the settings takes effect.
+            config = settings()
+            Scanner(config, state=scanner.state).run_scan()
         except Exception as exc:
             print(f"ERROR during scan: {exc}")
 
         # Sleep in 1s ticks so we can respond to shutdown quickly
-        for _ in range(interval):
+        for _ in range(config.scanning.polling.interval_seconds):
             if not _running:
                 break
             time.sleep(1)
@@ -230,26 +217,10 @@ def main():
     scanner = Scanner(config)
 
     if args.retry_now:
-        scanner.prepare()
-        print("Force-flushing retry queue (bypassing timing and exhaustion cap)...")
-        scanner.process_retries(force=True)
-        print("Done. Running scan...")
-        _run_periodic_sweeps(scanner)
-        scanner.run_scan()
-        return
-
-    scanner.startup()
-
-    if config.retry.enabled:
-        scanner.process_retries()
-
-    # The daemon loop runs these every cycle; a one-shot run must too. This
-    # IS the documented cron deployment, and without them a cron install
-    # would open replacement watches it never advanced and never fire a
-    # quarantine timeout.
-    _run_periodic_sweeps(scanner)
-
-    scanner.run_scan()
+        print("Trying everything that is waiting for its next try, then scanning...")
+    else:
+        scanner.startup()
+    scanner.run_scan(retry_now=args.retry_now)
 
 
 if __name__ == "__main__":

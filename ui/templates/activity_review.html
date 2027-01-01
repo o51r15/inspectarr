@@ -11,8 +11,15 @@
     <div class="card-head">
       <div>
         <h2 class="card-title">{{ held|length }} waiting for your decision</h2>
-        <p class="card-sub">Each one is paused in your torrent client. Nothing here is deleted unless you choose to.</p>
+        <p class="card-sub">Each one is paused in your torrent client.
+          {% if timer != 'remove' %}Nothing here is deleted unless you choose to.{% endif %}</p>
       </div>
+      {% if held|length > 1 %}
+      <div class="flex flex-wrap gap-8">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="q-all" data-decision="release">Release all</button>
+        <button type="button" class="btn btn-danger btn-sm" data-action="q-all" data-decision="remediate">Delete all</button>
+      </div>
+      {% endif %}
     </div>
     <div class="table-wrap">
       <table>
@@ -23,27 +30,28 @@
         <tbody>
         {% for q in held %}
           <tr id="row-{{ q.hash }}">
-            <td class="cell-truncate" title="{{ q.torrent_name }}">
-              <div class="font-medium truncate">{{ q.torrent_name }}</div>
-              <div class="text-xs text-dim">{{ q.rule_name or '—' }}{% if q.category %} · {{ q.category }}{% endif %}</div>
-              {% if q.paused_ok == 0 %}
+            <td class="cell-truncate" title="{{ q.name }}">
+              <div class="font-medium truncate">{{ q.name }}</div>
+              <div class="text-xs text-dim">{{ q.rule or '—' }}{% if q.category %} · {{ q.category }}{% endif %}</div>
+              {% if q.note %}<div class="text-xs text-dim">Held because: {{ q.note }}</div>{% endif %}
+              {% if q.paused == False %}
                 <div class="mt-4">{{ badge("Still downloading — the client refused to pause it", "warn") }}</div>
               {% endif %}
             </td>
-            <td>{{ badge((q.risk_level or 'unknown')|title, q.risk_tone) }}</td>
+            <td>{{ badge((q.risk_level or 'unknown')|title, risk_tone(q.risk_level)) }}</td>
             <td class="hide-sm text-sm text-muted">
               {% set files = q.bad_files or [] %}
               {% for f in files[:3] %}<code class="break-all">{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
               {% if files|length > 3 %} and {{ files|length - 3 }} more{% endif %}
             </td>
-            <td class="nowrap text-sm">{{ time(q.quarantined_at) }}{% if q.expires_at %}<div class="text-xs text-dim">auto-removes {{ time(q.expires_at) }}</div>{% endif %}</td>
+            <td class="nowrap text-sm">{{ time(q.opened_at) }}{% if q.expires_at %}<div class="text-xs text-dim">{{ {'let_go': 'released by itself', 'remove': 'deleted by itself'}.get(timer, 'timer ends') }} {{ time(q.expires_at) }}</div>{% endif %}</td>
             <td class="nowrap text-right">
               <button type="button" class="btn btn-ghost btn-sm" data-action="q-release" data-hash="{{ q.hash }}"
-                      data-name="{{ q.torrent_name }}" title="It's fine — resume the download">Release</button>
+                      data-name="{{ q.name }}" title="It's fine — resume the download">Release</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="q-keep" data-hash="{{ q.hash }}"
-                      data-name="{{ q.torrent_name }}" title="Leave it paused and stop asking">Keep paused</button>
+                      data-name="{{ q.name }}" title="Leave it paused and stop asking">Keep paused</button>
               <button type="button" class="btn btn-danger btn-sm" data-action="q-remediate" data-hash="{{ q.hash }}"
-                      data-name="{{ q.torrent_name }}" title="Blocklist it in Sonarr/Radarr and delete it">Delete</button>
+                      data-name="{{ q.name }}" title="Blocklist it in Sonarr/Radarr and delete it">Delete</button>
             </td>
           </tr>
         {% endfor %}
@@ -74,11 +82,11 @@
         <tbody>
         {% for q in recent %}
           <tr>
-            <td class="cell-truncate" title="{{ q.torrent_name }}">{{ q.torrent_name }}</td>
-            <td>{{ badge(q.status|replace('remediated', 'deleted')|title,
-                         {'remediated': 'danger', 'released': 'ok', 'kept': 'neutral', 'expired': 'warn'}.get(q.status, 'neutral')) }}</td>
-            <td class="hide-sm text-sm text-muted">{{ q.resolution or '' }}</td>
-            <td class="nowrap text-sm">{{ time(q.resolved_at) }}</td>
+            <td class="cell-truncate" title="{{ q.name }}">{{ q.name }}</td>
+            <td>{{ badge({'allowed': 'Released', 'kept': 'Kept paused', 'removed': 'Deleted', 'gone': 'Gone'}[q.state],
+                         {'allowed': 'ok', 'removed': 'danger'}.get(q.state, 'neutral')) }}</td>
+            <td class="hide-sm text-sm text-muted">{{ q.note or '' }}</td>
+            <td class="nowrap text-sm">{{ time(q.changed_at) }}</td>
           </tr>
         {% endfor %}
         </tbody>

@@ -178,11 +178,12 @@ class Notifier:
 
     def notify_action(
         self, torrent_name: str, bad_files: list[str],
-        arr_blocklisted: bool, qbit_deleted: bool, app_name: str = "arr"
+        blocked: str, qbit_deleted: bool, app_name: str = "arr"
     ):
         if not self._should("action"):
             return
-        arr_status  = "blocklisted" if arr_blocklisted else "FAILED"
+        arr_status = {"blocked": "blocklisted", "unknown": "doesn't know this release",
+                      "waiting": "not reachable, blocklisted later"}.get(blocked, "FAILED")
         qbit_status = "deleted"     if qbit_deleted    else "qbit FAILED"
         files = ", ".join(bad_files[:3])
         if len(bad_files) > 3:

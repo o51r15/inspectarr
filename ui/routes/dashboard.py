@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, render_template
 
+from core.cases import HELD
 from ui.overview import compute_health, outcome_label, risk_tone
 
 dashboard_bp = Blueprint("dashboard", __name__)
@@ -27,7 +28,7 @@ def _overview_numbers(state) -> dict:
         return {"held": 0, "caught": 0, "removed": 0}
     since = (datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)).isoformat()
     return {
-        "held": state.count_quarantine_held(),
+        "held": state.cases.count(HELD),
         "caught": state.count_inspections(since_iso=since),
         "removed": state.count_inspections(action="deleted", since_iso=since),
     }
@@ -67,6 +68,6 @@ def status_json():
     scheduler = current_app.config["SCHEDULER"]
     state = current_app.config.get("STATE")
     data = scheduler.get_status()
-    data["held"] = state.count_quarantine_held() if state else 0
+    data["held"] = state.cases.count(HELD) if state else 0
     data["mode"] = _mode()
     return jsonify(data)

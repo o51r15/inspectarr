@@ -148,13 +148,15 @@ class Arr:
         self.down = False
         self.removes_from_client = True
 
-    def grab(self, h, queued=True):
-        """It grabbed this release; queued=False: it has left the queue again."""
+    def grab(self, h, queued=True, linked=True):
+        """It grabbed this release; queued=False: it has left the queue again;
+        linked=False: in the queue, but it doesn't know which series it is."""
         n = len(self.history) + 101
         self.history.append({"id": n, "downloadId": h.upper(), "eventType": "grabbed",
                              "date": "2026-01-01T00:00:00Z", "data": {}, "episodeId": n, "movieId": n})
         if queued:
-            self.queue.append({"id": n + 1000, "downloadId": h.upper()})
+            self.queue.append({"id": n + 1000, "downloadId": h.upper(),
+                               **({"episodeId": n, "movieId": n} if linked else {})})
 
     def answer(self, method, path, args, body):
         path = re.sub(r"^/api/v\d", "", path)
@@ -168,7 +170,7 @@ class Arr:
         if method == "DELETE" and path.startswith("/queue/"):
             item = next(q for q in self.queue if q["id"] == n)
             self.queue.remove(item)
-            if args.get("blocklist") == "true":
+            if args.get("blocklist") == "true" and item.get("episodeId"):     # as the real one
                 self._block(item, args.get("skipRedownload") != "true")
             if args.get("removeFromClient") == "true" and self.removes_from_client:
                 self.client.remove(item["downloadId"].lower(), True)
@@ -181,6 +183,11 @@ class Arr:
     def _block(self, item, search):
         self.blocklist.append(item["downloadId"].lower())
         self.searches += search
+
+
+def build_config(world):
+    from core.config import load_config
+    return load_config(world.app.config["CONFIG_PATH"])
 
 
 class World:

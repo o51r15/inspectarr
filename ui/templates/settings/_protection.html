@@ -171,6 +171,18 @@
           </div>
         </div>
 
+        <div class="form-section">
+          <div class="form-section-title">Emergency brake</div>
+          <div class="form-group mw-420">
+            <label for="remediation_max_deletions">Most deletions in one scan</label>
+            <input type="number" name="remediation_max_deletions" id="remediation_max_deletions" min="0" max="10000"
+                   value="{{ rem.get('max_deletions_per_scan', 25) }}">
+            <span class="hint">If a scan wants to delete more than this, it deletes none of them. They're paused and
+              wait for your decision, because that many at once usually means a rule matches too much.
+              0 turns this off.</span>
+          </div>
+        </div>
+
         {# ---- 4. Advanced: how strict -------------------------------------------- #}
         <div class="form-section" data-level="advanced">
           <div class="form-section-title">How strict to be</div>
@@ -221,9 +233,9 @@
               <option value="delete" {{ 'selected' if cfg.get('on_arr_failure','delete') == 'delete' else '' }}>Remove it from the download client anyway</option>
               <option value="abort"  {{ 'selected' if cfg.get('on_arr_failure') == 'abort' else '' }}>Leave it alone and try again later</option>
             </select>
-            <span class="hint">Removing it anyway stops the download, but Sonarr won't know to block that
-              release or look for another. "Try again later" uses the retry settings on the
-              <a href="/config#scanning">Scanning</a> tab; with retries off it just leaves it.</span>
+            <span class="hint">Removed anyway, the release is blocked as soon as the app answers again; until then it
+              could be grabbed once more. "Try again later" uses the retry settings on the
+              <a href="/config#scanning">Scanning</a> tab.</span>
           </div>
         </div>
       </div>

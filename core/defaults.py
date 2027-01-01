@@ -32,6 +32,7 @@ DEFAULTS: dict = {
         "remediate_at": "LOW",
         "quarantine_timeout_minutes": 0,
         "quarantine_timeout_action": "release",
+        "max_deletions_per_scan": 25,
         "track_replacements": True,
         "replacement_window_hours": 72,
     },

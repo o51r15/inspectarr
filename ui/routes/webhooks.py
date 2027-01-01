@@ -56,9 +56,7 @@ def _delayed_scan(config_path: str, delay: int, event_data: dict):
             from core.config import load_config
             from core.scanner import Scanner
             cfg = load_config(config_path)
-            scanner = Scanner(cfg)
-            scanner.prepare()
-            scanner.run_scan()
+            Scanner(cfg).run_scan()
             log.info(f"Webhook-triggered scan completed ({source})")
         except Exception as exc:
             log.error(f"Webhook scan failed: {exc}")

@@ -189,7 +189,7 @@ def system_tasks():
     state = current_app.config.get("STATE")
     if state:
         try:
-            retry_entries = state.get_all_unresolved_retries()
+            retry_entries = state.cases.removing()
         except Exception:
             retry_entries = []
 

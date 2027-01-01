@@ -239,7 +239,7 @@ def create_app(config_path: str) -> Flask:
         from ui.nav import NAV, active_key, active_subnav
         auth = read_auth_block(config_path)
         state = app.config.get("STATE")
-        held = state.count_quarantine_held() if state else 0
+        held = state.cases.count("held") if state else 0
         tabs, tab_active = active_subnav(request.path)
         from flask import session
         return {
