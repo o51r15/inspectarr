@@ -5,7 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
-## [Unreleased]
+## [v3.1.1] - 2027-01-01
+
+One fix to dry run and a newer base image. Nothing to do when upgrading.
 
 ### Fixed - A dry run could delete
 
@@ -13,6 +15,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   settings), new catches were left alone as promised. But a deletion waiting for
   its retry was still carried out, and so was a hold whose timer ran out. Both
   now wait until dry run is off. **Watch only** was not affected.
+
+### Changed - Newer base image
+
+- The Docker image is built on the current `python:3.12-slim` (still Python
+  3.12.16 on Debian 13), which brings in Debian's latest fixes.
 
 ## [v3.1.0] - 2026-12-31
 
