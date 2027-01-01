@@ -137,3 +137,34 @@ def test_no_route_puts_exception_text_in_a_response():
     found = [f.name for f in sorted(routes.glob("*.py")) for line in f.read_text(encoding="utf-8").splitlines()
              if re.search(r"str\(e(xc)?\)|\{e(xc)?\}", line) and "log" not in line]
     assert found == ["config.py"] * 3 + ["notify.py"]
+
+
+def test_a_field_error_is_never_built_from_an_exception():
+    """The Settings page shows a FieldError's text as it is (config.py), so
+    that text must be a sentence written here, never another error's own
+    words. Code scanning alert 77 asked exactly this question.
+
+    Two things keep it true: FieldError is only raised in settings_schema.py,
+    and no FieldError there is built from an exception that was caught.
+    """
+    import ast
+    import pathlib
+    root = pathlib.Path(_utils.__file__).parents[2]
+    raised_in = sorted(
+        str(f.relative_to(root)).replace("\\", "/")
+        for folder in ("ui", "core") for f in (root / folder).rglob("*.py")
+        if "raise FieldError(" in f.read_text(encoding="utf-8"))
+    assert raised_in == ["ui/settings_schema.py"]
+
+    tree = ast.parse((root / "ui" / "settings_schema.py").read_text(encoding="utf-8"))
+    built_from_a_caught_error = []
+    for handler in ast.walk(tree):
+        if not isinstance(handler, ast.ExceptHandler) or not handler.name:
+            continue
+        for node in ast.walk(handler):
+            if (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+                    and getattr(node.exc.func, "id", "") == "FieldError"
+                    and any(isinstance(n, ast.Name) and n.id == handler.name
+                            for n in ast.walk(node.exc))):
+                built_from_a_caught_error.append(node.lineno)
+    assert built_from_a_caught_error == []

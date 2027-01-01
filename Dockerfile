@@ -5,10 +5,11 @@
 # built 2024-02) was a single amd64 manifest: it could not build for arm64,
 # and it froze the base two years behind on OS and Python security fixes.
 #
-# Pinned 2026-11-25: python:3.12-slim = 3.12.16 on Debian trixie.
-# To refresh: docker buildx imagetools inspect python:3.12-slim
+# python:3.12-slim, Python 3.12.x on Debian trixie. Dependabot proposes each
+# new digest (.github/dependabot.yml), so no date is kept here to go stale.
+# To check by hand: docker buildx imagetools inspect python:3.12-slim
 #             (use the top-level "Digest:", whose MediaType is an index).
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # Create a non-root user for the app
 RUN groupadd -r inspectarr && useradd -r -g inspectarr -d /app inspectarr
